@@ -1,30 +1,43 @@
 import { Link } from 'react-router-dom';
+import { cn } from '@/lib/utils';
 
 interface SiteHeaderProps {
   variant?: 'home' | 'studio';
 }
 
 export default function SiteHeader({ variant = 'home' }: SiteHeaderProps) {
+  const dark = variant === 'home';
   return (
-    <header className="border-b border-line bg-paper/90">
+    <header
+      className={cn(
+        'relative z-20 border-b',
+        dark ? 'border-white/10 bg-transparent' : 'border-line bg-paper/90',
+      )}
+    >
       <div className="mx-auto flex h-16 w-full max-w-[1120px] items-center justify-between px-5 sm:px-8">
         <Link
           to="/"
-          className="font-display text-[22px] font-semibold leading-none tracking-[-0.01em] text-ink"
+          className={cn(
+            'font-display text-[22px] font-semibold leading-none tracking-[-0.01em]',
+            dark ? 'text-[#f5f2ea]' : 'text-ink',
+          )}
           aria-label="Draftline home"
         >
-          Draftline<span className="text-[#c4501e]">.</span>
+          Draftline<span className={dark ? 'text-[#7dd3fc]' : 'text-[#c4501e]'}>.</span>
         </Link>
 
         {variant === 'home' ? (
-          <nav className="hidden items-center gap-7 text-[14px] font-medium text-[#3a4350] md:flex" aria-label="Primary">
-            <a href="#how-it-works" className="hover:text-ink">
+          <nav
+            className="hidden items-center gap-7 text-[14px] font-medium text-[#c5ccdb] md:flex"
+            aria-label="Primary"
+          >
+            <a href="#how-it-works" className="hover:text-white">
               How it works
             </a>
-            <a href="#samples" className="hover:text-ink">
+            <a href="#samples" className="hover:text-white">
               Samples
             </a>
-            <a href="#write" className="hover:text-ink">
+            <a href="#write" className="hover:text-white">
               Free preview
             </a>
           </nav>
@@ -40,7 +53,14 @@ export default function SiteHeader({ variant = 'home' }: SiteHeaderProps) {
               Start over
             </Link>
           )}
-          <span className="inline-flex items-center rounded-full border border-line-strong px-3 py-1 text-[12px] font-semibold text-[#3a4350]">
+          <span
+            className={cn(
+              'inline-flex items-center rounded-full border px-3 py-1 text-[12px] font-semibold',
+              dark
+                ? 'border-white/20 text-[#dfe5f2]'
+                : 'border-line-strong text-[#3a4350]',
+            )}
+          >
             PDF export
           </span>
         </div>

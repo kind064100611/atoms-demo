@@ -63,6 +63,33 @@ export interface ResumeConfig {
   max_notes_chars: number;
 }
 
+export interface SampleExperience {
+  org: string;
+  role: string;
+  meta: string;
+  text: string;
+}
+
+export interface SampleEducation {
+  institution: string;
+  detail: string;
+}
+
+export interface SampleMilestone {
+  date: string;
+  title: string;
+  text: string;
+}
+
+export interface SampleResume {
+  name: string;
+  headline: string;
+  summary: string;
+  experience: SampleExperience[];
+  education: SampleEducation[];
+  achievements: SampleMilestone[];
+}
+
 export interface SamplePortrait {
   src: string;
   credit: string;
@@ -76,10 +103,8 @@ export interface SamplePortrait {
 export interface SampleCardData {
   id: string;
   persons: string;
-  role: string;
   layout: Layout;
-  focus: string;
-  resume: ResumeDoc;
+  resume: SampleResume;
   sources: Array<{ label: string; url: string }>;
   portrait: SamplePortrait;
 }

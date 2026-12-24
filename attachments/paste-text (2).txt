@@ -1,0 +1,214 @@
+# Upgrade the résumé gallery and deploy Midnight Aurora
+
+Update the **existing Atoms Web project** whose live homepage is `https://jinqiu.pub.atoms.world/`. This is a single, self-contained update: change the hero background, refresh all six sample résumés, verify the gallery in Preview, and then update that same live site. Use the URLs below; no ZIP, attachments, or earlier prompt is required. Do not create a new project, rebuild the app, or change personal résumé generation, draft ownership, Stripe, or PDF export logic.
+
+## 1. Apply the Midnight Aurora background
+
+- Create a **Midnight Aurora** background: a deep navy base (`#080B16`), a soft cyan glow toward the upper left, a soft blue-violet glow toward the right, and a faint grid that fades out at the edges. Blend the glow smoothly into the base. The result should look like an aurora, not a flat purple fill or a busy neon wallpaper.
+- Use two slow, subtle CSS-animated glow layers on desktop. Keep the grid static and low-contrast. Use a static gradient on narrow screens and for visitors who prefer reduced motion. Do not add video, WebGL, image generation, or paid runtime dependencies for the background. Decorative layers must not intercept pointer events or obscure focus indicators.
+- Preserve the headline, main input, Generate résumé button, and selected-layout tag. Put the form above the glow on an opaque dark panel with a clear focus ring, and fade the navy hero into a warm off-white gallery. Preserve the structure and function of the rest of the site.
+
+## 2. Present the six samples as a template gallery
+
+- Show all six actual one-page sheets below the hero. Use three distinct layouts: **Classic** is an elegant single column with fine rules and inline dates; **Modern** uses a narrow sidebar for education and a main experience column; **Editorial** uses a strong nameplate, balanced columns, and a milestone callout. Do not just recolor a single layout. Make the entire sheet visible on each card without cropping. Use a grid with three columns on desktop, two where space allows, and one on phones. No layout is selected initially.
+- Remove the descriptions, captions, and action rows beneath the six thumbnails. Do not repeat names or titles outside the thumbnails; they are already on the résumé sheets.
+- On desktop, reveal exactly two buttons in a subtle overlay **on the thumbnail itself** when the pointer hovers or keyboard focus enters the card: **Preview** and **Select**. Do not cover the whole page with a heavy scrim. The card should not shift when the buttons appear.
+- On touchscreens, tapping a thumbnail reveals the same overlay; users can then tap either button. Tapping outside dismisses it. Keyboard users must be able to reach and activate both buttons. Give the buttons accessible names that identify the sample while keeping the visible labels short.
+
+- Clicking **Preview** opens an expanded, read-only view of that single résumé. Show the full one-page layout, portrait, and all sections. Use an expanded view that fits desktop and lets mobile users scroll and read the sheet without clipping it.
+- Keep the sample disclaimer and photo/source credits inside the expanded view, not below the homepage cards. Provide a clear **Close** control. Escape should close the expanded view on desktop, and focus should return to the card that opened it.
+- Opening or closing a preview must not select a layout, change the user's notes, call AI, or open checkout.
+
+- Clicking **Select** stores the card's underlying layout and scrolls back to the main résumé input on the same homepage. Focus the text area without clearing any existing notes. Respect reduced-motion preferences when scrolling.
+- Show one removable tag immediately below the input. Use the card's sample name in the exact pattern `Use {name}'s layout`. For the Elon Musk card, display **Use Elon Musk's layout**. Selecting a different card replaces the tag; clearing it returns to no selection.
+- The tag identifies the chosen sample, but the app must use only its layout. Do not copy the name, portrait, or biography into the user's draft. Selection must not start generation. When the user submits later, keep the existing rule: one selected layout yields one result, and no selection yields three.
+
+## 3. Load and credit the six portraits
+
+Fetch each exact JPEG URL below and save the file as a static asset in the current project if possible. Render that same asset in the sample thumbnail and the expanded preview. If the project cannot import remote files, try the direct JPEG as the image source and verify that it actually loads in Preview. Use the Commons source pages for attribution, not as image URLs. Do not swap in a different person, an AI-generated portrait, or a photo from an image search. If an image is blocked, report the affected URL instead of marking it complete. Keep photo credit, original source, and license in the expanded preview only; indicate any cropping or resizing. Crop Zuckerberg's photo around the face at the left and Obama's around the face and shoulders above the lectern.
+
+| Sample | Asset filename | Direct JPEG URL | Photo credit and license |
+|---|---|---|---|
+| Elon Musk | `elon-musk.jpg` | `https://upload.wikimedia.org/wikipedia/commons/0/06/Elon_Musk%2C_2018_%28cropped%29.jpg` | The Royal Society; photo source credits Debbie Rowe · [Commons](https://commons.wikimedia.org/wiki/File:Elon_Musk,_2018_%28cropped%29.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| Mark Zuckerberg | `mark-zuckerberg.jpg` | `https://upload.wikimedia.org/wikipedia/commons/f/f5/Mark_Zuckerberg_F8_2018_Keynote_%2826967376237%29.jpg` | Anthony Quintano · [Commons](https://commons.wikimedia.org/wiki/File:Mark_Zuckerberg_F8_2018_Keynote_%2826967376237%29.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Donald Trump | `donald-trump.jpg` | `https://upload.wikimedia.org/wikipedia/commons/e/e9/Donald_Trump_in_July_2024_%28cropped%29.jpg` | Gage Skidmore · [Commons](https://commons.wikimedia.org/wiki/File:Donald_Trump_in_July_2024_%28cropped%29.jpg) · [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) |
+| Barack Obama | `barack-obama.jpg` | `https://upload.wikimedia.org/wikipedia/commons/3/3d/Barack_Obama_by_Gage_Skidmore.jpg` | Gage Skidmore · [Commons](https://commons.wikimedia.org/wiki/File:Barack_Obama_by_Gage_Skidmore.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| Fei-Fei Li | `fei-fei-li.jpg` | `https://upload.wikimedia.org/wikipedia/commons/c/c7/Fei-Fei_Li_at_AI_for_Good_2017.jpg` | ITU Pictures · [Commons](https://commons.wikimedia.org/wiki/File:Fei-Fei_Li_at_AI_for_Good_2017.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Satya Nadella | `satya-nadella.jpg` | `https://upload.wikimedia.org/wikipedia/commons/7/78/MS-Exec-Nadella-Satya-2017-08-31-22_%28cropped%29.jpg` | Brian Smale and Microsoft · [Commons](https://commons.wikimedia.org/wiki/File:MS-Exec-Nadella-Satya-2017-08-31-22_%28cropped%29.jpg) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+
+## 4. Use these complete one-page sample résumés
+
+Render all supplied English content for each sample: portrait, name and headline, summary, career history, education, and selected achievements. Use a single A4-proportion sheet per person. Aim to fill roughly 80–90% of the usable height with readable body type (at least 10.5 pt at full page size). Adjust section spacing and column widths before reducing type size. Never use filler, fabricated details, large blank areas, clipped text, or a second page.
+
+Label each sheet **Public biography sample · Unofficial and not endorsed**. Put biographical sources and photo credits inside the expanded preview, outside the sheet. Do not add seals, campaign or company logos, or signatures. Do not offer payment or PDF export for these public sample sheets.
+
+### 4.1 Elon Musk — Technology Founder · Modern
+
+**Portrait asset:** `elon-musk.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Technology executive and entrepreneur whose career spans internet services, electronic payments, electric vehicles, and space transportation. Selected work covers the transition from early commercial software to businesses that build and operate physical products.
+
+**Career experience**
+
+- **Tesla | Chief Executive Officer, appointed October 2008.** Joined the board in April 2004 and took on the chief executive role in 2008. The company's work includes passenger electric vehicles, charging infrastructure, and energy storage products.
+- **SpaceX | Founder, Chief Executive Officer and Chief Technology Officer, 2002.** Founded the space transportation company and held both executive and technical leadership roles. Its launch and spacecraft programs include Falcon 9 and Dragon.
+- **PayPal | Co-founder, early career.** Helped establish the electronic payments business that eBay acquired in October 2002.
+- **Zip2 | Co-founder, early career.** Built an internet software and services business that Compaq acquired in March 1999.
+
+**Education**
+
+- **University of Pennsylvania** — B.A., Physics.
+- **Wharton School, University of Pennsylvania** — B.S., Business.
+
+**Selected achievements and milestones**
+
+- **2006 · Tesla strategy.** Published a plan that proposed starting with a sports car and using that work to develop progressively more affordable electric vehicles.
+- **2017 · Model 3.** Tesla began delivering the Model 3, a step toward its lower-priced vehicle strategy.
+- **2020 · Commercial crew.** SpaceX and NASA launched the Demo-2 crewed test flight using Falcon 9 and Crew Dragon.
+
+**Sources:** [Tesla annual filing](https://www.sec.gov/Archives/edgar/data/1318605/000110465926053166/tm2611837d1_10ka.htm) · [Tesla 2006 strategy](https://www.tesla.com/fr_ma/secret-master-plan) · [Tesla 2017 annual report](https://www.sec.gov/Archives/edgar/data/1318605/000156459018002956/tsla-10k_20171231.htm) · [NASA Demo-2](https://www.nasa.gov/news-release/nasa-astronauts-launch-from-america-in-historic-test-flight-of-spacex-crew-dragon/).
+
+### 4.2 Mark Zuckerberg — Product Founder · Editorial
+
+**Portrait asset:** `mark-zuckerberg.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Consumer technology founder and chief executive. Co-founded Facebook and leads product strategy at Meta, whose businesses span social networking, messaging, and immersive computing.
+
+**Career experience**
+
+- **Facebook | Co-founder and Chief Executive Officer, from 2004.** Co-founded and launched the social networking service in 2004 while at Harvard. Continued leading the business after moving to California and as the product expanded beyond its early college audience.
+- **Facebook / Meta | Chair of the Board, from 2012.** Assumed the board chair role alongside the chief executive role, combining board leadership with executive responsibilities.
+- **Meta | Chief Executive Officer under the Meta name, from 2021.** Introduced the new company brand at Connect. The corporate name changed while Facebook continued as a product within a wider family of apps and technologies.
+
+**Education**
+
+- **Harvard University** — Studied computer science before relocating to California. No earned degree is claimed.
+
+**Selected achievements and milestones**
+
+- **2004 · Facebook launch.** The founding team launched a social network that began on campus and later expanded to audiences worldwide.
+- **2006 · News Feed.** Facebook introduced a feed of activity from people's connections, changing how updates appeared within the product.
+- **2012 and 2014 · Product portfolio.** Facebook announced acquisitions of Instagram and WhatsApp, respectively, expanding the company's photo-sharing and messaging products.
+- **2021 · Company rebrand.** Announced Meta as the umbrella brand at the company's Connect event.
+
+**Sources:** [Meta leadership biography](https://www.meta.com/about/leadership/mark-zuckerberg/) · [Meta proxy statement](https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm) · [Company history](https://www.meta.com/about/company-info/) · [Meta brand announcement](https://about.fb.com/news/2021/10/facebook-company-is-now-meta/).
+
+### 4.3 Donald J. Trump — Public Office and Business · Classic
+
+**Portrait asset:** `donald-trump.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Business executive and television host who entered elected office after a career in real estate development. Served as the 45th president of the United States and began a second, nonconsecutive term as the 47th president in January 2025.
+
+**Career experience**
+
+- **United States | 47th President, inaugurated January 2025.** Returned to federal executive office after the 2024 election.
+- **United States | 45th President, 2017–2021.** Held the first of two nonconsecutive terms. Signed federal tax legislation and nominated three Supreme Court justices during the term.
+- **The Apprentice | Host and Producer, 2004–2015.** Hosted and produced the business-competition television program after becoming a public figure in real estate.
+- **Real Estate Development | New York, pre-presidency.** Joined the family real estate business full time after graduation. Later projects included the redevelopment of the Commodore Hotel with Hyatt and development of Trump Tower on Fifth Avenue.
+
+**Education**
+
+- **Wharton School, University of Pennsylvania** — Bachelor's degree in economics, 1968.
+- **Fordham University** — Undergraduate study before transferring to the University of Pennsylvania.
+
+**Selected achievements and milestones**
+
+- **1987 · Publishing.** *The Art of the Deal* was published, presenting accounts of business deals and negotiation.
+- **2017 · Legislation.** Signed the Tax Cuts and Jobs Act into law on December 22.
+- **2017–2021 · Supreme Court nominations.** Nominated three justices who were confirmed during the first term.
+- **2025 · Second inauguration.** Began a second, nonconsecutive presidential term.
+
+**Sources:** [Donald J. Trump Presidential Library](https://www.trumplibrary.gov/trumps/president-donald-j-trump) · [University of Virginia Miller Center biography](https://millercenter.org/president/trump/life-presidency) · [IRS historical timeline, p. 45](https://www.irs.gov/pub/newsroom/irs-history-timeline_march-2019.pdf#page=45).
+
+### 4.4 Barack Obama — Public Service and Law · Classic
+
+**Portrait asset:** `barack-obama.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Public servant, attorney, and former law lecturer. Served two presidential terms after representing Illinois in the U.S. Senate and the Illinois State Senate. Earlier work centered on voting rights, constitutional law, and community organizing in Chicago.
+
+**Career experience**
+
+- **United States | 44th President, 2009–2017.** Served two terms. The first term included federal economic recovery legislation and an overhaul of health insurance law.
+- **U.S. Senate | Senator for Illinois, 2005–2008.** Represented Illinois in the U.S. Senate before resigning following the 2008 presidential election.
+- **Illinois State Senate | State Senator, 1997–2004.** Represented the state's 13th district and served on committees covering public health, welfare, and administrative rules.
+- **University of Chicago | Senior Lecturer, 1996–2004.** Taught law courses while also working in public service.
+- **Developing Communities Project | Organizer and later Director.** Worked with civic and neighborhood organizations on Chicago's South Side before attending law school.
+
+**Education**
+
+- **Harvard Law School** — J.D., 1991; served as president of the *Harvard Law Review*.
+- **Columbia University** — B.A., Political Science, 1983.
+
+**Selected achievements and milestones**
+
+- **2009 · Economic recovery.** Signed the American Recovery and Reinvestment Act.
+- **2009 · Nobel Peace Prize.** Received the prize for efforts in international diplomacy and cooperation.
+- **2010 · Health policy.** Signed the Affordable Care Act into law.
+
+**Sources:** [Barack Obama Presidential Library](https://www.obamalibrary.gov/obamas/president-barack-obama) · [U.S. Congressional Biographical Directory](https://history.house.gov/People/Listing/O/OBAMA%2C-Barack-%28O000167%29/) · [Nobel Prize facts](https://www.nobelprize.org/prizes/peace/2009/obama/facts/).
+
+### 4.5 Fei-Fei Li — AI Research and Academia · Editorial
+
+**Portrait asset:** `fei-fei-li.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Computer scientist working in computer vision, machine learning, and human-centered AI. Career highlights span benchmark development for visual recognition, academic research leadership, industry AI, and widening access to AI education.
+
+**Career experience**
+
+- **Stanford University | Sequoia Professor of Computer Science.** Leads research spanning computer and robotic learning, spatial intelligence, and ambient intelligence for healthcare. Directed the Stanford Artificial Intelligence Laboratory from 2013 to 2018.
+- **Stanford Institute for Human-Centered AI | Founding Co-Director, 2019.** Co-founded an interdisciplinary institute that brings technical research into conversation with the social sciences and humanities.
+- **Google Cloud | Vice President at Google and Chief Scientist of AI/ML, 2017–2018.** Held research and leadership roles focused on artificial intelligence and machine learning in a cloud computing organization.
+- **World Labs | Co-founder and Chief Executive Officer.** Co-founded an AI company focused on spatial intelligence and generative models.
+
+**Education**
+
+- **California Institute of Technology** — Ph.D., Electrical Engineering, 2005.
+- **Princeton University** — B.A., Physics, 1999.
+
+**Selected achievements and milestones**
+
+- **2009 · ImageNet.** Launched a large labeled image dataset; ImageNet and its associated challenge provided benchmarks for visual recognition research.
+- **AI education · AI4ALL.** Co-founded an educational nonprofit working to widen participation in AI.
+- **2025 · Engineering recognition.** Named a laureate of the Queen Elizabeth Prize for Engineering.
+
+**Sources:** [Stanford Computer Science](https://www.cs.stanford.edu/people/fei-fei-li) · [Caltech Alumni](https://www.alumni.caltech.edu/fei-fei-li/) · [AI4ALL](https://ai-4-all.org/our-people/fei-fei-li/) · [Stanford HAI award announcement](https://hai.stanford.edu/news/fei-fei-li-wins-queen-elizabeth-prize-for-engineering).
+
+### 4.6 Satya Nadella — Enterprise and Cloud Leadership · Modern
+
+**Portrait asset:** `satya-nadella.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Enterprise technology executive with a background in engineering, computer science, and business administration. Progressed through research, business products, and cloud infrastructure roles at Microsoft before becoming chief executive and later board chair.
+
+**Career experience**
+
+- **Microsoft | Chief Executive Officer, appointed February 2014; Board Chair, from 2021.** Chosen as CEO after leading enterprise and consumer teams. Added the chair role while continuing as CEO.
+- **Microsoft | Executive Vice President, Cloud and Enterprise.** Led the group's shift toward cloud infrastructure and services before becoming CEO.
+- **Microsoft | Earlier leadership roles, after joining in 1992.** Led research and development for the Online Services Division and served as a vice president in the Microsoft Business Division.
+- **Sun Microsystems | Technology staff, before 1992.** Worked on the technology staff before joining Microsoft.
+
+**Education**
+
+- **University of Chicago** — MBA.
+- **University of Wisconsin–Milwaukee** — Master's degree, Computer Science.
+- **Mangalore University** — Bachelor's degree, Electrical Engineering.
+
+**Selected achievements and milestones**
+
+- **Cloud infrastructure · Executive leadership.** Led Microsoft's Cloud and Enterprise group through a shift toward providing cloud services before moving into the CEO role.
+- **2016 · LinkedIn acquisition.** Microsoft completed the acquisition of the professional networking platform during Nadella's CEO tenure.
+- **2018 · GitHub acquisition.** Microsoft completed the acquisition of the software development platform.
+
+**Sources:** [Microsoft executive biography](https://news.microsoft.com/source/exec/satya-nadella/) · [CEO appointment](https://news.microsoft.com/source/2014/02/04/microsoft-board-names-satya-nadella-as-ceo) · [Microsoft annual filing](https://microsoft.gcs-web.com/static-files/1c864583-06f7-40cc-a94d-d11400c83cc8#page=18) · [LinkedIn acquisition](https://blogs.microsoft.com/blog/2016/12/08/microsoft-and-linkedin-begin-journey-to-empower-professionals-around-the-world-to-achieve-more/) · [GitHub acquisition](https://blogs.microsoft.com/blog/2018/10/26/microsoft-completes-github-acquisition/).
+
+## 5. Test the combined update in Atoms Preview
+
+- Wait for the build to complete. At desktop width and 375px, verify that the Midnight Aurora lighting and faint grid are visible, the input remains readable and usable, there is no horizontal scrolling, and reduced motion uses the static fallback.
+- Check all six cards and expanded previews individually. Each must use the correct portrait, show the complete one-page content and source credits, and avoid unreadable text, clipping, and excessive blank space. There must be no caption or button row below a card.
+- Check **Preview** and **Select** with a pointer, keyboard, and touch. Confirm that opening or closing a preview does not change the selection. Confirm that selecting a layout preserves typed notes, returns focus to the input, and shows the correct removable tag. Check that the gallery does not call AI or open checkout. Do not make a real payment during verification.
+- Let the Publish panel's security scan finish. If Preview fails, images are missing, the scan blocks release, or the target URL does not match the current project, stop and report the blocker. Do not bypass the scan or publish to a different address.
+
+## 6. Update and verify the requested live URL
+
+- In **Publish**, verify that the existing production address is exactly `https://jinqiu.pub.atoms.world/`. Use **Update** to deploy the verified version to that address. Do not publish another copy. Do not enable live payments or migrate test data.
+- After Atoms confirms the update, open the exact public URL in a fresh tab and verify that the Midnight Aurora background is visible on the live homepage, the input is usable, all six portraits load, and at least one full résumé opens and selects the correct layout. If the live URL still shows the old version, check the published version rather than assuming that Preview was deployed.
+- Report the exact URL, whether **Update** succeeded, what you verified on the live site, and any remaining blockers. If you cannot operate the Publish panel or access the live page, say so explicitly and tell the owner what to click or verify manually. Do not claim the site was updated if you only checked Preview.

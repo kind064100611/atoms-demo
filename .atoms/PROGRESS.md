@@ -28,6 +28,9 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 
 ## Progress Log
 
+- Midnight Aurora round: homepage hero now deep-navy with animated cyan/violet glow layers, static faint grid, fade into warm off-white gallery (static fallback on narrow screens / reduced motion); gallery renders six full one-page sample sheets (Classic, Modern, Editorial) with new verbatim biography content and portraits; hover/focus/tap overlay exposes only Preview + Select; Preview dialog shows full sheet, portrait, credits, disclaimer; Select sets one layout, focuses the notes input without clearing it, shows removable "Use {name}'s layout" tag. Type-check, lint, production build passed; UI check passed.
+- Publish: no Publish/Update control is available to the agent; live https://jinqiu.pub.atoms.world/ still serves the previous build (portraits 404). Owner must open Publish, confirm the address, wait for the security scan, click Update, then verify the live site.
+
 - Gallery simplified: cards show only the résumé thumbnail (with portrait); hover/focus/tap reveals Preview + Select on the thumbnail; Preview opens full-page read-only view with credits/disclaimer; Select scrolls to notes input, focuses it, and shows a removable "Use {name}'s layout" tag.
 - Six portrait JPEGs downloaded from Wikimedia Commons, cropped (Zuckerberg face, Obama face/shoulders above lectern) and saved under `app/frontend/public/assets/portraits/`.
 

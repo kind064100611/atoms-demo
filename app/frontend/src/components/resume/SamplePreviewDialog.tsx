@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { LAYOUT_LABELS, SampleCardData } from '@/lib/resume/types';
 import { SAMPLE_DISCLAIMER } from '@/lib/resume/samples';
 import { ExternalLink } from 'lucide-react';
-import ResumeSheet from './ResumeSheet';
+import SampleSheet from './SampleSheet';
 
 interface SamplePreviewDialogProps {
   sample: SampleCardData | null;
@@ -26,12 +26,12 @@ function useViewport() {
 
 export default function SamplePreviewDialog({ sample, onClose, returnFocusTo }: SamplePreviewDialogProps) {
   const { w, h } = useViewport();
-  const sheetWidth = w >= 768 ? Math.max(340, Math.min(600, (h - 200) * (794 / 1123))) : undefined;
+  const sheetWidth = w >= 768 ? Math.max(360, Math.min(620, (h - 190) * (794 / 1123))) : undefined;
 
   return (
     <Dialog open={Boolean(sample)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
-        className="max-h-[94vh] w-[calc(100vw-20px)] max-w-[1080px] overflow-y-auto rounded-2xl border-line bg-[#faf7f2] p-0 sm:w-[calc(100vw-48px)]"
+        className="max-h-[94vh] w-[calc(100vw-20px)] max-w-[1100px] overflow-y-auto rounded-2xl border-line bg-[#faf7f2] p-0 sm:w-[calc(100vw-48px)]"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           returnFocusTo?.focus();
@@ -49,11 +49,11 @@ export default function SamplePreviewDialog({ sample, onClose, returnFocusTo }: 
                 </span>
               </div>
               <DialogTitle className="font-display text-2xl text-ink sm:text-[28px]">
-                {sample.persons} — {sample.role}
+                {sample.resume.name} — {sample.resume.headline}
               </DialogTitle>
               <DialogDescription className="text-[14px] leading-[1.55] text-[#66707d] sm:text-[15px]">
                 Read-only demonstration using public biography sources. Sample content is not editable and never
-                enters your draft or the paid download flow.
+                enters your draft, AI generation, or the paid download flow.
               </DialogDescription>
             </DialogHeader>
 
@@ -63,11 +63,10 @@ export default function SamplePreviewDialog({ sample, onClose, returnFocusTo }: 
                   className="mx-auto"
                   style={{ width: sheetWidth ? `${sheetWidth}px` : '100%', maxWidth: '100%' }}
                 >
-                  <ResumeSheet
+                  <SampleSheet
                     resume={sample.resume}
                     layout={sample.layout}
                     portrait={sample.portrait.src}
-                    portraitAlt={`Portrait of ${sample.persons}`}
                     className="select-text"
                   />
                 </div>
