@@ -57,6 +57,15 @@ export const SAMPLE_CARDS: SampleCardData[] = [
         url: 'https://www.sec.gov/Archives/edgar/data/1318605/000110465926053166/tm2611837d1_10ka.htm',
       },
     ],
+    portrait: {
+      src: '/assets/portraits/elon-musk.jpg',
+      credit: 'The Royal Society; photo source credits Debbie Rowe',
+      sourceLabel: 'Commons file page',
+      sourceUrl: 'https://commons.wikimedia.org/wiki/File:Elon_Musk,_2018_(cropped).jpg',
+      license: 'CC BY-SA 3.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by-sa/3.0/',
+      cropNote: 'Resized for web display; no cropping.',
+    },
   },
   {
     id: 'zuckerberg',
@@ -112,6 +121,15 @@ export const SAMPLE_CARDS: SampleCardData[] = [
         url: 'https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm',
       },
     ],
+    portrait: {
+      src: '/assets/portraits/mark-zuckerberg.jpg',
+      credit: 'Anthony Quintano',
+      sourceLabel: 'Commons file page',
+      sourceUrl: 'https://commons.wikimedia.org/wiki/File:Mark_Zuckerberg_F8_2018_Keynote_(26967376237).jpg',
+      license: 'CC BY 2.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by/2.0/',
+      cropNote: 'Cropped tightly around the face at the left of the original photo and resized for web display.',
+    },
   },
   {
     id: 'trump',
@@ -176,6 +194,15 @@ export const SAMPLE_CARDS: SampleCardData[] = [
         url: 'https://www.whitehouse.gov/administration/donald-j-trump/',
       },
     ],
+    portrait: {
+      src: '/assets/portraits/donald-trump.jpg',
+      credit: 'Gage Skidmore',
+      sourceLabel: 'Commons file page',
+      sourceUrl: 'https://commons.wikimedia.org/wiki/File:Donald_Trump_in_July_2024_(cropped).jpg',
+      license: 'CC BY-SA 2.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by-sa/2.0/',
+      cropNote: 'Resized for web display; no cropping.',
+    },
   },
   {
     id: 'obama',
@@ -246,6 +273,15 @@ export const SAMPLE_CARDS: SampleCardData[] = [
         url: 'https://history.house.gov/People/Listing/O/OBAMA%2C-Barack-%28O000167%29/',
       },
     ],
+    portrait: {
+      src: '/assets/portraits/barack-obama.jpg',
+      credit: 'Gage Skidmore',
+      sourceLabel: 'Commons file page',
+      sourceUrl: 'https://commons.wikimedia.org/wiki/File:Barack_Obama_by_Gage_Skidmore.jpg',
+      license: 'CC BY-SA 3.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by-sa/3.0/',
+      cropNote: 'Cropped around the face and shoulders above the lectern and resized for web display.',
+    },
   },
   {
     id: 'fei-fei-li',
@@ -305,6 +341,15 @@ export const SAMPLE_CARDS: SampleCardData[] = [
     sources: [
       { label: 'Stanford Computer Science biography', url: 'https://www.cs.stanford.edu/people/fei-fei-li' },
     ],
+    portrait: {
+      src: '/assets/portraits/fei-fei-li.jpg',
+      credit: 'ITU Pictures',
+      sourceLabel: 'Commons file page',
+      sourceUrl: 'https://commons.wikimedia.org/wiki/File:Fei-Fei_Li_at_AI_for_Good_2017.jpg',
+      license: 'CC BY 2.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by/2.0/',
+      cropNote: 'Resized for web display; no cropping.',
+    },
   },
   {
     id: 'nadella',
@@ -359,6 +404,15 @@ export const SAMPLE_CARDS: SampleCardData[] = [
     sources: [
       { label: 'Microsoft executive biography', url: 'https://news.microsoft.com/source/exec/satya-nadella/' },
     ],
+    portrait: {
+      src: '/assets/portraits/satya-nadella.jpg',
+      credit: 'Brian Smale and Microsoft',
+      sourceLabel: 'Commons file page',
+      sourceUrl: 'https://commons.wikimedia.org/wiki/File:MS-Exec-Nadella-Satya-2017-08-31-22_(cropped).jpg',
+      license: 'CC BY-SA 4.0',
+      licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+      cropNote: 'Resized for web display; no cropping.',
+    },
   },
 ];
 

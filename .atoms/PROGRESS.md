@@ -28,6 +28,9 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 
 ## Progress Log
 
+- Gallery simplified: cards show only the résumé thumbnail (with portrait); hover/focus/tap reveals Preview + Select on the thumbnail; Preview opens full-page read-only view with credits/disclaimer; Select scrolls to notes input, focuses it, and shows a removable "Use {name}'s layout" tag.
+- Six portrait JPEGs downloaded from Wikimedia Commons, cropped (Zuckerberg face, Obama face/shoulders above lectern) and saved under `app/frontend/public/assets/portraits/`.
+
 - Template initialized (full), FuncSea resources READY, tables created; generated entity routers removed for privacy.
 - Backend résumé API + services compiled; frontend type-check, lint, and production build passed.
 - Live AI verified: substantial notes -> resume draft; sparse notes -> 3 follow-up questions -> answers -> resume. Wrong token 404, unpaid export 402.

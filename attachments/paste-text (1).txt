@@ -1,0 +1,40 @@
+# Simplify the résumé gallery in the existing Atoms project
+
+Update the homepage gallery in the current project. Each card should look like a résumé page, not a marketing card. Keep the six one-page résumé samples and layout designs, and use the direct portrait URLs in Step 4. Limit changes to the gallery's browsing, preview, and selection experience and its portrait assets. Do not rebuild the site or change AI generation, editing, payment, PDF export, or deployment.
+
+## 1. Show only the résumé thumbnail at rest
+
+- Remove the descriptions, captions, and action rows beneath the six thumbnails. Remove the old **Preview sample** and **Use layout** controls. Do not repeat names or titles outside the thumbnails; they are already on the résumé sheets.
+- On desktop, reveal exactly two buttons in a subtle overlay **on the thumbnail itself** when the pointer hovers or keyboard focus enters the card: **Preview** and **Select**. Do not cover the whole page with a heavy scrim. The card should not shift when the buttons appear.
+- On touchscreens, tapping a thumbnail reveals the same overlay; users can then tap either button. Tapping outside dismisses it. Keyboard users must be able to reach and activate both buttons. Give the buttons accessible names that identify the sample while keeping the visible labels short.
+
+## 2. Preview opens a full-page view
+
+- Clicking **Preview** opens an expanded, read-only view of that single résumé. Show the full one-page layout, portrait, and all sections. Use an expanded view that fits desktop and lets mobile users scroll and read the sheet without clipping it.
+- Keep the sample disclaimer and photo/source credits inside the expanded view, not below the homepage cards. Provide a clear **Close** control. Escape should close the expanded view on desktop, and focus should return to the card that opened it.
+- Opening or closing a preview must not select a layout, change the user's notes, call AI, or open checkout.
+
+## 3. Select takes the user to the homepage input
+
+- Clicking **Select** stores the card's underlying layout and scrolls back to the main résumé input on the same homepage. Focus the text area without clearing any existing notes. Respect reduced-motion preferences when scrolling.
+- Show one removable tag immediately below the input. Use the card's sample name in the exact pattern `Use {name}'s layout`. For the Elon Musk card, display **Use Elon Musk's layout**. Selecting a different card replaces the tag; clearing it returns to no selection.
+- The tag identifies the chosen sample, but the app must use only its layout. Do not copy the name, portrait, or biography into the user's draft. Selection must not start generation. When the user submits later, keep the existing rule: one selected layout yields one result, and no selection yields three.
+
+## 4. Load these six portraits directly — no upload or ZIP needed
+
+Fetch each exact JPEG URL below and save the file as a static asset in the current project if possible. Render that same asset in the sample thumbnail and the expanded preview. If the project cannot import remote files, try the direct JPEG as the image source and verify that it actually loads in Preview. Use the Commons source pages for attribution, not as image URLs. Do not swap in a different person, an AI-generated portrait, or a photo from an image search. If an image is blocked, report the affected URL instead of marking it complete. Keep photo credit, original source, and license in the expanded preview only; indicate any cropping or resizing. Crop Zuckerberg's photo around the face at the left and Obama's around the face and shoulders above the lectern.
+
+| Sample | Asset filename | Direct JPEG URL | Photo credit and license |
+|---|---|---|---|
+| Elon Musk | `elon-musk.jpg` | `https://upload.wikimedia.org/wikipedia/commons/0/06/Elon_Musk%2C_2018_%28cropped%29.jpg` | The Royal Society; photo source credits Debbie Rowe · [Commons](https://commons.wikimedia.org/wiki/File:Elon_Musk,_2018_%28cropped%29.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| Mark Zuckerberg | `mark-zuckerberg.jpg` | `https://upload.wikimedia.org/wikipedia/commons/f/f5/Mark_Zuckerberg_F8_2018_Keynote_%2826967376237%29.jpg` | Anthony Quintano · [Commons](https://commons.wikimedia.org/wiki/File:Mark_Zuckerberg_F8_2018_Keynote_%2826967376237%29.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Donald Trump | `donald-trump.jpg` | `https://upload.wikimedia.org/wikipedia/commons/e/e9/Donald_Trump_in_July_2024_%28cropped%29.jpg` | Gage Skidmore · [Commons](https://commons.wikimedia.org/wiki/File:Donald_Trump_in_July_2024_%28cropped%29.jpg) · [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) |
+| Barack Obama | `barack-obama.jpg` | `https://upload.wikimedia.org/wikipedia/commons/3/3d/Barack_Obama_by_Gage_Skidmore.jpg` | Gage Skidmore · [Commons](https://commons.wikimedia.org/wiki/File:Barack_Obama_by_Gage_Skidmore.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| Fei-Fei Li | `fei-fei-li.jpg` | `https://upload.wikimedia.org/wikipedia/commons/c/c7/Fei-Fei_Li_at_AI_for_Good_2017.jpg` | ITU Pictures · [Commons](https://commons.wikimedia.org/wiki/File:Fei-Fei_Li_at_AI_for_Good_2017.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Satya Nadella | `satya-nadella.jpg` | `https://upload.wikimedia.org/wikipedia/commons/7/78/MS-Exec-Nadella-Satya-2017-08-31-22_%28cropped%29.jpg` | Brian Smale and Microsoft · [Commons](https://commons.wikimedia.org/wiki/File:MS-Exec-Nadella-Satya-2017-08-31-22_%28cropped%29.jpg) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+
+## 5. Verify in Atoms Preview
+
+- At rest, all six cards show only their résumé thumbnails. On hover, keyboard focus, or tap, they reveal **Preview** and **Select** on the card, with no text or button rows underneath.
+- **Preview** opens the corresponding full résumé and closes without changing the chosen layout or the input. **Select** scrolls back to the input, keeps the text already entered, and shows the right tag. Verify that changing and clearing the tag works.
+- Confirm all six matched portraits load both on the cards and in their expanded previews, with no broken or mismatched images. Test the interactions on desktop and on a phone-size viewport, including keyboard focus. Keep the project in Preview; do not publish.

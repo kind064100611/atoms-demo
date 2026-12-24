@@ -151,6 +151,8 @@ interface ResumeSheetProps {
   className?: string;
   fixedWidth?: number;
   onOverflow?: (overflow: boolean) => void;
+  portrait?: string;
+  portraitAlt?: string;
 }
 
 export default function ResumeSheet({
@@ -162,6 +164,8 @@ export default function ResumeSheet({
   className,
   fixedWidth,
   onOverflow,
+  portrait,
+  portraitAlt,
 }: ResumeSheetProps) {
   const skin = SKINS[layout];
   const outerRef = useRef<HTMLDivElement>(null);
@@ -263,60 +267,77 @@ export default function ResumeSheet({
             color: '#1c2430',
           }}
         >
-          {/* Name */}
-          <div
-            className={cn(
-              'flex',
-              skin.headerAlign === 'center' ? 'justify-center text-center' : 'justify-start text-left',
-            )}
-          >
-            {editable ? (
-              <AutoTextarea
-                value={resume.name}
-                onChange={(v) => patch((d) => (d.name = v))}
-                ariaLabel="Full name"
-                placeholder="Your name"
-                className={cn(skin.nameClass, 'w-auto max-w-full text-center')}
-              />
-            ) : (
-              <p className={cn(skin.nameClass, 'break-words')}>{resume.name || '\u00A0'}</p>
-            )}
-          </div>
+          {/* Header: name block + optional portrait */}
+          <div className={cn('flex items-start gap-[16px]', skin.headerAlign === 'center' ? 'justify-center' : 'justify-between')}>
+            <div className={cn('min-w-0 flex-1', skin.headerAlign === 'center' && 'text-center')}>
+              {/* Name */}
+              <div
+                className={cn(
+                  'flex',
+                  skin.headerAlign === 'center' ? 'justify-center text-center' : 'justify-start text-left',
+                )}
+              >
+                {editable ? (
+                  <AutoTextarea
+                    value={resume.name}
+                    onChange={(v) => patch((d) => (d.name = v))}
+                    ariaLabel="Full name"
+                    placeholder="Your name"
+                    className={cn(skin.nameClass, 'w-auto max-w-full text-center')}
+                  />
+                ) : (
+                  <p className={cn(skin.nameClass, 'break-words')}>{resume.name || '\u00A0'}</p>
+                )}
+              </div>
 
-          {/* Headline */}
-          {(resume.headline || editable) && (
-            <div
-              className={cn(
-                'mt-[4px] flex',
-                skin.headerAlign === 'center' ? 'justify-center text-center' : 'justify-start text-left',
+              {/* Headline */}
+              {(resume.headline || editable) && (
+                <div
+                  className={cn(
+                    'mt-[4px] flex',
+                    skin.headerAlign === 'center' ? 'justify-center text-center' : 'justify-start text-left',
+                  )}
+                >
+                  {editable ? (
+                    <AutoTextarea
+                      value={resume.headline}
+                      onChange={(v) => patch((d) => (d.headline = v))}
+                      ariaLabel="Headline"
+                      placeholder="Headline or focus"
+                      className={cn(skin.headlineClass, 'w-auto max-w-full text-center')}
+                    />
+                  ) : (
+                    <p className={skin.headlineClass}>{resume.headline}</p>
+                  )}
+                </div>
               )}
-            >
-              {editable ? (
-                <AutoTextarea
-                  value={resume.headline}
-                  onChange={(v) => patch((d) => (d.headline = v))}
-                  ariaLabel="Headline"
-                  placeholder="Headline or focus"
-                  className={cn(skin.headlineClass, 'w-auto max-w-full text-center')}
-                />
-              ) : (
-                <p className={skin.headlineClass}>{resume.headline}</p>
+
+              {/* Contact */}
+              {parts.length > 0 && (
+                <p
+                  className={cn(
+                    'mt-[5px]',
+                    skin.contactClass,
+                    skin.headerAlign === 'center' ? 'text-center' : 'text-left',
+                  )}
+                >
+                  {parts.join('  ·  ')}
+                </p>
               )}
             </div>
-          )}
 
-          {/* Contact */}
-          {parts.length > 0 && (
-            <p
-              className={cn(
-                'mt-[5px]',
-                skin.contactClass,
-                skin.headerAlign === 'center' ? 'text-center' : 'text-left',
-              )}
-            >
-              {parts.join('  ·  ')}
-            </p>
-          )}
+            {portrait && (
+              <img
+                src={portrait}
+                alt={portraitAlt || ''}
+                width={96}
+                height={120}
+                loading="eager"
+                decoding="sync"
+                className="h-[112px] w-[92px] shrink-0 rounded-[2px] object-cover object-center ring-1 ring-[#e4ded2]"
+              />
+            )}
+          </div>
 
           {/* Summary */}
           {(resume.summary || editable) && (

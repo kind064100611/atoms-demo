@@ -63,6 +63,16 @@ export interface ResumeConfig {
   max_notes_chars: number;
 }
 
+export interface SamplePortrait {
+  src: string;
+  credit: string;
+  sourceLabel: string;
+  sourceUrl: string;
+  license: string;
+  licenseUrl: string;
+  cropNote: string;
+}
+
 export interface SampleCardData {
   id: string;
   persons: string;
@@ -71,6 +81,7 @@ export interface SampleCardData {
   focus: string;
   resume: ResumeDoc;
   sources: Array<{ label: string; url: string }>;
+  portrait: SamplePortrait;
 }
 
 export function normalizeContact(raw: Partial<ContactInfo> | null | undefined): ContactInfo {

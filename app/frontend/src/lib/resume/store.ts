@@ -1,7 +1,5 @@
-import { Layout } from './types';
-
 const DRAFT_KEY = 'draftline:active-draft';
-const LAYOUT_KEY = 'draftline:selected-layout';
+const SAMPLE_KEY = 'draftline:selected-sample';
 
 interface StoredDraft {
   draftId: number;
@@ -36,20 +34,20 @@ export function clearActiveDraft() {
   }
 }
 
-export function readSelectedLayout(): Layout | null {
+export function readSelectedSampleId(): string | null {
   try {
-    const value = localStorage.getItem(LAYOUT_KEY);
-    if (value === 'classic' || value === 'modern' || value === 'editorial') return value;
+    const value = localStorage.getItem(SAMPLE_KEY);
+    if (value) return value;
   } catch {
     /* storage unavailable */
   }
   return null;
 }
 
-export function saveSelectedLayout(layout: Layout | null) {
+export function saveSelectedSampleId(sampleId: string | null) {
   try {
-    if (layout) localStorage.setItem(LAYOUT_KEY, layout);
-    else localStorage.removeItem(LAYOUT_KEY);
+    if (sampleId) localStorage.setItem(SAMPLE_KEY, sampleId);
+    else localStorage.removeItem(SAMPLE_KEY);
   } catch {
     /* storage unavailable */
   }

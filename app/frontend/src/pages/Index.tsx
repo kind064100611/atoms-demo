@@ -1,12 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Check, Loader2, Sparkles } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, Loader2, Sparkles, X } from 'lucide-react';
 import SiteHeader from '@/components/resume/SiteHeader';
 import ResumeSheet from '@/components/resume/ResumeSheet';
 import SamplePreviewDialog from '@/components/resume/SamplePreviewDialog';
 import { errorDetail, buildResume } from '@/lib/resume/api';
 import { EXAMPLE_NOTES, SAMPLE_CARDS } from '@/lib/resume/samples';
-import { saveActiveDraft, saveSelectedLayout } from '@/lib/resume/store';
+import { saveActiveDraft, readSelectedSampleId, saveSelectedSampleId } from '@/lib/resume/store';
 import { LAYOUTS, LAYOUT_LABELS, Layout, SampleCardData } from '@/lib/resume/types';
 import { cn } from '@/lib/utils';
 
@@ -18,22 +18,82 @@ const LAYOUT_NOTES: Record<Layout, string> = {
   editorial: 'Strong display typography, letterspaced labels, visible hierarchy.',
 };
 
+function scrollBehavior(): ScrollBehavior {
+  if (typeof window === 'undefined') return 'auto';
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}
+
 export default function Index() {
   const navigate = useNavigate();
   const [notes, setNotes] = useState('');
   const [selectedLayout, setSelectedLayout] = useState<Layout | null>(null);
+  const [selectedSampleId, setSelectedSampleId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [sampleOpen, setSampleOpen] = useState<SampleCardData | null>(null);
+  const [touchOpenId, setTouchOpenId] = useState<string | null>(null);
 
-  const selectedSampleId = useMemo(() => {
-    if (!selectedLayout) return null;
-    return SAMPLE_CARDS.find((card) => card.layout === selectedLayout)?.id ?? null;
-  }, [selectedLayout]);
+  const notesInputRef = useRef<HTMLTextAreaElement>(null);
+  const notesCardRef = useRef<HTMLDivElement>(null);
+  const previewTriggerRef = useRef<HTMLElement | null>(null);
+
+  const selectedSample = useMemo(
+    () => SAMPLE_CARDS.find((card) => card.id === selectedSampleId) ?? null,
+    [selectedSampleId],
+  );
+
+  // Restore the selected sample (and therefore layout) for this browser session.
+  useEffect(() => {
+    const storedId = readSelectedSampleId();
+    if (!storedId) return;
+    const card = SAMPLE_CARDS.find((c) => c.id === storedId);
+    if (card) {
+      setSelectedSampleId(card.id);
+      setSelectedLayout(card.layout);
+    }
+  }, []);
+
+  // Dismiss a tap-opened overlay when tapping outside its card.
+  useEffect(() => {
+    if (!touchOpenId) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target || !target.closest(`[data-sample-card="${touchOpenId}"]`)) {
+        setTouchOpenId(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [touchOpenId]);
 
   const chooseLayout = (layout: Layout | null) => {
     setSelectedLayout(layout);
-    saveSelectedLayout(layout);
+    setSelectedSampleId(null);
+    saveSelectedSampleId(null);
+  };
+
+  const handleSelectSample = useCallback((card: SampleCardData) => {
+    setSelectedLayout(card.layout);
+    setSelectedSampleId(card.id);
+    saveSelectedSampleId(card.id);
+    setTouchOpenId(null);
+
+    const cardEl = notesCardRef.current;
+    cardEl?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+    notesInputRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const clearSampleSelection = () => {
+    setSelectedLayout(null);
+    setSelectedSampleId(null);
+    saveSelectedSampleId(null);
+  };
+
+  const openPreview = (card: SampleCardData) => {
+    const active = document.activeElement;
+    previewTriggerRef.current = active instanceof HTMLElement ? active : null;
+    setTouchOpenId(null);
+    setSampleOpen(card);
   };
 
   const handleExample = () => {
@@ -45,7 +105,7 @@ export default function Index() {
     const trimmed = notes.trim();
     if (!trimmed) {
       setError('Add a few notes about your projects, work, education, or skills first.');
-      document.getElementById('notes-input')?.focus();
+      notesInputRef.current?.focus();
       return;
     }
     if (trimmed.length > MAX_NOTES) {
@@ -118,13 +178,14 @@ export default function Index() {
           </div>
 
           {/* Notes sheet */}
-          <div id="write" className="mt-10 max-w-[1000px] scroll-mt-24">
+          <div id="write" ref={notesCardRef} className="mt-10 max-w-[1000px] scroll-mt-24">
             <div className="rounded-2xl border border-line bg-surface p-4 shadow-[0_1px_2px_rgba(28,36,48,0.05)] focus-within:border-[#c4501e] focus-within:ring-2 focus-within:ring-[#c4501e]/25 sm:p-5">
               <label htmlFor="notes-input" className="sr-only">
                 Your rough notes
               </label>
               <textarea
                 id="notes-input"
+                ref={notesInputRef}
                 value={notes}
                 onChange={(e) => {
                   setNotes(e.target.value.slice(0, MAX_NOTES));
@@ -166,6 +227,23 @@ export default function Index() {
               </div>
             </div>
 
+            {/* Removable selected-sample tag, immediately below the input */}
+            {selectedSample && (
+              <div className="mt-3 flex items-center gap-2" role="status" aria-live="polite">
+                <span className="inline-flex items-center gap-2 rounded-full border border-[#c4501e] bg-[#f7e5da] py-1 pl-3 pr-1 text-[13px] font-semibold text-[#8a3510]">
+                  Use {selectedSample.persons}'s layout
+                  <button
+                    type="button"
+                    onClick={clearSampleSelection}
+                    aria-label={`Remove ${selectedSample.persons}'s layout selection`}
+                    className="rounded-full p-1 text-[#8a3510] hover:bg-[#ecd3b6]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden />
+                  </button>
+                </span>
+              </div>
+            )}
+
             {error && (
               <div
                 role="alert"
@@ -198,7 +276,7 @@ export default function Index() {
                   preview — your notes stay as typed.
                 </p>
               </div>
-              {selectedLayout && (
+              {selectedLayout && !selectedSample && (
                 <button
                   type="button"
                   onClick={() => chooseLayout(null)}
@@ -241,86 +319,97 @@ export default function Index() {
       {/* Gallery */}
       <section id="samples" className="scroll-mt-20">
         <div className="mx-auto w-full max-w-[1120px] px-5 py-14 sm:px-8 sm:py-20">
-          <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
             <div>
               <p className="eyebrow">Layout gallery</p>
               <h2 className="font-display mt-3 text-[clamp(1.7rem,2.9vw,2.35rem)] font-semibold leading-[1.12] text-ink">
-                Three layouts. Same words.
+                Six samples. Three layouts.
               </h2>
               <p className="mt-3 max-w-[620px] text-[16px] leading-[1.6] text-[#66707d]">
-                Each thumbnail is the real layout, rendered live from the sample content below. Use a layout for
-                your own draft, or open a read-only sample to see it up close.
+                Each thumbnail is the real layout, rendered live. Hover, focus, or tap a page to preview it or use
+                its layout for your draft.
               </p>
             </div>
-            <p className="max-w-[300px] rounded-xl border border-[#ecd3b6] bg-[#f9ebd6] px-4 py-3 text-[13px] leading-[1.5] text-[#8f5410]">
-              Public biography sample · Unofficial and not endorsed. Sample facts are never copied into your draft
-              and are never sent to the AI.
-            </p>
           </div>
 
           <div className="mt-9 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 lg:gap-7">
             {SAMPLE_CARDS.map((card) => {
-              const isSelected = selectedLayout === card.layout;
+              const isSelected = selectedSampleId === card.id;
+              const isOpen = touchOpenId === card.id;
               return (
                 <article
                   key={card.id}
-                  className={cn(
-                    'card-paper flex flex-col overflow-hidden transition-colors',
-                    isSelected && 'border-[#c4501e] ring-1 ring-[#c4501e]/30',
-                  )}
+                  data-sample-card={card.id}
+                  className="group relative"
+                  onMouseLeave={() => setTouchOpenId((prev) => (prev === card.id ? null : prev))}
                 >
-                  <div className="relative bg-paper-deep p-4">
-                    <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-2">
-                      <span className="rounded-full bg-surface/95 px-2.5 py-0.5 text-[11px] font-semibold text-[#3a4350] ring-1 ring-line">
-                        {LAYOUT_LABELS[card.layout]}
-                      </span>
+                  <div
+                    className={cn(
+                      'relative overflow-hidden rounded-[4px] bg-white transition-shadow duration-200',
+                      'shadow-[0_16px_32px_-22px_rgba(28,36,48,0.35)] ring-1 ring-[#e4ded2]',
+                      isSelected && 'ring-2 ring-[#c4501e]',
+                    )}
+                    onClick={(event) => {
+                      const target = event.target as HTMLElement;
+                      if (target.closest('button')) return;
+                      setTouchOpenId((prev) => (prev === card.id ? null : card.id));
+                    }}
+                  >
+                    <div aria-hidden className="pointer-events-none select-none">
+                      <ResumeSheet
+                        resume={card.resume}
+                        layout={card.layout}
+                        portrait={card.portrait.src}
+                        portraitAlt={`Portrait of ${card.persons}`}
+                      />
                     </div>
-                    <div className="overflow-hidden rounded-sm pt-6">
-                      <div aria-hidden className="pointer-events-none select-none">
-                        <ResumeSheet resume={card.resume} layout={card.layout} />
+
+                    {/* Subtle overlay on the thumbnail itself */}
+                    <div
+                      className={cn(
+                        'absolute inset-0 flex items-end justify-center bg-gradient-to-t from-[#1c2430]/45 via-transparent to-transparent p-4 transition-opacity duration-200',
+                        'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100',
+                        'group-focus-within:pointer-events-auto group-focus-within:opacity-100',
+                        isOpen && 'pointer-events-auto opacity-100',
+                      )}
+                    >
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            openPreview(card);
+                          }}
+                          aria-label={`Preview ${card.persons}'s sample résumé`}
+                          className="inline-flex min-h-[40px] items-center justify-center rounded-full bg-white/95 px-4 text-[13.5px] font-semibold text-ink shadow-sm transition-colors hover:bg-white"
+                        >
+                          Preview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleSelectSample(card);
+                          }}
+                          aria-label={`Use ${card.persons}'s layout for my résumé`}
+                          className="inline-flex min-h-[40px] items-center justify-center rounded-full bg-[#c4501e] px-4 text-[13.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#a63f14]"
+                        >
+                          {isSelected ? (
+                            <>
+                              <Check className="mr-1 h-4 w-4" aria-hidden />
+                              Selected
+                            </>
+                          ) : (
+                            'Select'
+                          )}
+                        </button>
                       </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-1 flex-col p-5">
-                    <p className="text-[11.5px] font-semibold uppercase tracking-[0.12em] text-[#8a3510]">
-                      {card.role}
-                    </p>
-                    <h3 className="font-display mt-1 text-[22px] font-semibold leading-tight text-ink">
-                      {card.persons}
-                    </h3>
-                    <p className="mt-2 text-[14px] leading-[1.55] text-[#66707d]">
-                      <span className="font-semibold text-[#3a4350]">Focus:</span> {card.focus}
-                    </p>
-                    <div className="mt-4 flex flex-wrap items-center gap-2 pt-1">
-                      <button type="button" className="btn-secondary flex-1" onClick={() => setSampleOpen(card)}>
-                        Preview sample
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => chooseLayout(isSelected ? null : card.layout)}
-                        className={cn('btn-secondary flex-1', isSelected && 'border-[#c4501e] bg-[#f7e5da] text-[#8a3510]')}
-                      >
-                        {isSelected ? (
-                          <>
-                            <Check className="h-4 w-4" aria-hidden />
-                            Layout selected
-                          </>
-                        ) : (
-                          'Use layout'
-                        )}
-                      </button>
                     </div>
                   </div>
                 </article>
               );
             })}
           </div>
-
-          <p className="mt-6 text-[13px] text-[#66707d]">
-            Tip: selecting a layout on any card sets the layout for your draft in the editor above. Click it again
-            to clear, or add notes and press <span className="font-semibold text-[#3a4350]">Generate résumé</span>.
-          </p>
         </div>
       </section>
 
@@ -329,11 +418,14 @@ export default function Index() {
           <p>
             Draftline — notes in, a one-page résumé out. Drafts stay private to this browser session.
           </p>
-          <p>Public biography samples are unofficial and not endorsed.</p>
         </div>
       </footer>
 
-      <SamplePreviewDialog sample={sampleOpen} onClose={() => setSampleOpen(null)} />
+      <SamplePreviewDialog
+        sample={sampleOpen}
+        onClose={() => setSampleOpen(null)}
+        returnFocusTo={previewTriggerRef.current}
+      />
     </div>
   );
 }
