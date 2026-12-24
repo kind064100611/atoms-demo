@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Check, Loader2, Sparkles, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, Check, Loader2, Pause, Play, Sparkles, X } from 'lucide-react';
 import SiteHeader from '@/components/resume/SiteHeader';
-import SampleSheet from '@/components/resume/SampleSheet';
+import SampleGallery from '@/components/resume/SampleGallery';
 import SamplePreviewDialog from '@/components/resume/SamplePreviewDialog';
 import { errorDetail, buildResume } from '@/lib/resume/api';
 import { EXAMPLE_NOTES, SAMPLE_CARDS } from '@/lib/resume/samples';
@@ -31,7 +31,10 @@ export default function Index() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [sampleOpen, setSampleOpen] = useState<SampleCardData | null>(null);
-  const [touchOpenId, setTouchOpenId] = useState<string | null>(null);
+  const [bgPaused, setBgPaused] = useState(false);
+  const [heroVisible, setHeroVisible] = useState(true);
+  const [docHidden, setDocHidden] = useState(false);
+  const heroRef = useRef<HTMLElement>(null);
 
   const notesInputRef = useRef<HTMLTextAreaElement>(null);
   const notesCardRef = useRef<HTMLDivElement>(null);
@@ -42,18 +45,27 @@ export default function Index() {
     [selectedSampleId],
   );
 
-  // Dismiss a tap-opened overlay when tapping outside its card.
+  // Pause the harbor backdrop when the hero leaves the viewport.
   useEffect(() => {
-    if (!touchOpenId) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as Element | null;
-      if (!target || !target.closest(`[data-sample-card="${touchOpenId}"]`)) {
-        setTouchOpenId(null);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [touchOpenId]);
+    const el = heroRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => setHeroVisible(entry.isIntersecting));
+      },
+      { threshold: 0.05 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Pause the harbor backdrop while the tab is hidden.
+  useEffect(() => {
+    const onVisibility = () => setDocHidden(document.hidden);
+    onVisibility();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   const chooseLayout = (layout: Layout | null) => {
     setSelectedLayout(layout);
@@ -63,7 +75,6 @@ export default function Index() {
   const handleSelectSample = useCallback((card: SampleCardData) => {
     setSelectedLayout(card.layout);
     setSelectedSampleId(card.id);
-    setTouchOpenId(null);
 
     notesCardRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
     notesInputRef.current?.focus({ preventScroll: true });
@@ -74,10 +85,9 @@ export default function Index() {
     setSelectedSampleId(null);
   };
 
-  const openPreview = (card: SampleCardData) => {
-    const active = document.activeElement;
+  const openPreview = (card: SampleCardData, trigger?: HTMLElement) => {
+    const active = trigger ?? document.activeElement;
     previewTriggerRef.current = active instanceof HTMLElement ? active : null;
-    setTouchOpenId(null);
     setSampleOpen(card);
   };
 
@@ -122,10 +132,17 @@ export default function Index() {
   return (
     <div className="min-h-screen bg-paper text-ink">
       {/* ---------- Midnight Aurora hero ---------- */}
-      <section className="aurora-hero">
+      <section
+        ref={heroRef}
+        className="aurora-hero"
+        data-bg-paused={bgPaused || !heroVisible || docHidden ? 'true' : 'false'}
+      >
+        <div className="harbor" aria-hidden>
+          <div className="harbor-pan" />
+        </div>
         <div className="aurora-glow aurora-glow-cyan" aria-hidden />
         <div className="aurora-glow aurora-glow-violet" aria-hidden />
-        <div className="aurora-grid" aria-hidden />
+        <div className="harbor-shade" aria-hidden />
         <div className="aurora-fade" aria-hidden />
 
         <div className="relative z-10">
@@ -336,101 +353,28 @@ export default function Index() {
                 <p className="mt-2 text-[13px] text-[#a7b0c4]">{LAYOUT_NOTES[selectedLayout]}</p>
               )}
             </div>
-          </div>
-        </div>
-      </section>
 
-      {/* ---------- Warm gallery ---------- */}
-      <section id="samples" className="scroll-mt-20 bg-paper">
-        <div className="mx-auto w-full max-w-[1120px] px-5 py-14 sm:px-8 sm:py-20">
-          <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-            <div>
-              <p className="eyebrow">Layout gallery</p>
-              <h2 className="font-display mt-3 text-[clamp(1.7rem,2.9vw,2.35rem)] font-semibold leading-[1.12] text-ink">
-                Three layouts. Same words.
-              </h2>
-              <p className="mt-3 max-w-[620px] text-[16px] leading-[1.6] text-[#66707d]">
-                Six real one-page sheets. Hover, focus, or tap a page to preview it or use its layout for your
-                draft.
-              </p>
+            <div className="mt-6 hidden justify-end md:flex">
+              <button
+                type="button"
+                onClick={() => setBgPaused((prev) => !prev)}
+                aria-pressed={bgPaused}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-white/25 bg-[#0b1020]/70 px-4 text-[13px] font-semibold text-[#e3e7f0] backdrop-blur-sm transition-colors hover:bg-[#0b1020]/90"
+              >
+                {bgPaused ? <Play className="h-3.5 w-3.5" aria-hidden /> : <Pause className="h-3.5 w-3.5" aria-hidden />}
+                {bgPaused ? 'Resume background motion' : 'Pause background motion'}
+              </button>
             </div>
           </div>
-
-          <div className="mt-9 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 lg:gap-7">
-            {SAMPLE_CARDS.map((card) => {
-              const isSelected = selectedSampleId === card.id;
-              const isOpen = touchOpenId === card.id;
-              return (
-                <article
-                  key={card.id}
-                  data-sample-card={card.id}
-                  className="group relative"
-                  onMouseLeave={() => setTouchOpenId((prev) => (prev === card.id ? null : prev))}
-                >
-                  <div
-                    className={cn(
-                      'relative overflow-hidden rounded-[4px] bg-white transition-shadow duration-200',
-                      'shadow-[0_16px_32px_-22px_rgba(28,36,48,0.35)] ring-1 ring-[#e4ded2]',
-                      isSelected && 'ring-2 ring-[#c4501e]',
-                    )}
-                    onClick={(event) => {
-                      const target = event.target as HTMLElement;
-                      if (target.closest('button')) return;
-                      setTouchOpenId((prev) => (prev === card.id ? null : card.id));
-                    }}
-                  >
-                    <div aria-hidden className="pointer-events-none select-none">
-                      <SampleSheet resume={card.resume} layout={card.layout} portrait={card.portrait.src} />
-                    </div>
-
-                    {/* Subtle overlay on the thumbnail itself */}
-                    <div
-                      className={cn(
-                        'pointer-events-none absolute inset-0 flex items-end justify-center bg-gradient-to-t from-[#0b1020]/60 via-transparent to-transparent p-4 opacity-0 transition-opacity duration-200',
-                        'group-hover:pointer-events-auto group-hover:opacity-100',
-                        'group-focus-within:pointer-events-auto group-focus-within:opacity-100',
-                        isOpen && 'pointer-events-auto opacity-100',
-                      )}
-                    >
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            openPreview(card);
-                          }}
-                          aria-label={`Preview ${card.persons}'s sample résumé`}
-                          className="inline-flex min-h-[40px] items-center justify-center rounded-full bg-white/95 px-4 text-[13.5px] font-semibold text-ink shadow-sm transition-colors hover:bg-white"
-                        >
-                          Preview
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleSelectSample(card);
-                          }}
-                          aria-label={`Use ${card.persons}'s layout for my résumé`}
-                          className="inline-flex min-h-[40px] items-center justify-center rounded-full bg-[#c4501e] px-4 text-[13.5px] font-semibold text-white shadow-sm transition-colors hover:bg-[#a63f14]"
-                        >
-                          {isSelected ? (
-                            <>
-                              <Check className="mr-1 h-4 w-4" aria-hidden />
-                              Selected
-                            </>
-                          ) : (
-                            'Select'
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
         </div>
       </section>
+
+      {/* ---------- Scroll-driven résumé gallery ---------- */}
+      <SampleGallery
+        selectedSampleId={selectedSampleId}
+        onPreview={(card, trigger) => openPreview(card, trigger)}
+        onSelect={handleSelectSample}
+      />
 
       <footer className="border-t border-line bg-paper">
         <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-2 px-5 py-8 text-[13px] text-[#66707d] sm:flex-row sm:items-center sm:justify-between sm:px-8">

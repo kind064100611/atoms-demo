@@ -314,7 +314,8 @@
   pointer-events: none;
   border-radius: 9999px;
   filter: blur(90px);
-  z-index: 0;
+  z-index: 1;
+  opacity: 0.7;
   will-change: transform;
 }
 
@@ -336,18 +337,52 @@
   animation: aurora-drift-b 32s ease-in-out infinite alternate;
 }
 
-.aurora-grid {
+/* Real dusk harbor photo layer; the fallback gradient above stays visible if the image fails. */
+.harbor {
   position: absolute;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
   pointer-events: none;
-  background-image:
-    linear-gradient(rgba(160, 180, 230, 0.085) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(160, 180, 230, 0.085) 1px, transparent 1px);
-  background-size: 58px 58px;
-  background-position: center top;
-  -webkit-mask-image: radial-gradient(ellipse 72% 68% at 50% 34%, #000 22%, transparent 78%);
-  mask-image: radial-gradient(ellipse 72% 68% at 50% 34%, #000 22%, transparent 78%);
+}
+
+.harbor-pan {
+  position: absolute;
+  top: -6%;
+  bottom: -6%;
+  left: -6%;
+  right: -6%;
+  background-image: url('/assets/midnight-harbour.jpg');
+  background-size: cover;
+  background-position: 30% 100%;
+  background-repeat: no-repeat;
+  animation: harbor-drift 9s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.aurora-hero[data-bg-paused='true'] .harbor-pan {
+  animation-play-state: paused;
+}
+
+@keyframes harbor-drift {
+  from {
+    transform: translate3d(-3%, 0, 0);
+  }
+  to {
+    transform: translate3d(3%, 0, 0);
+  }
+}
+
+.harbor-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 70% at 8% 4%, rgba(56, 189, 248, 0.22) 0%, rgba(56, 189, 248, 0) 70%),
+    radial-gradient(56% 66% at 92% 6%, rgba(124, 108, 255, 0.24) 0%, rgba(124, 108, 255, 0) 72%),
+    linear-gradient(90deg, rgba(8, 11, 22, 0.42) 0%, rgba(8, 11, 22, 0.06) 42%, rgba(8, 11, 22, 0.34) 100%),
+    linear-gradient(180deg, rgba(8, 11, 22, 0.5) 0%, rgba(8, 11, 22, 0.14) 36%, rgba(8, 11, 22, 0.28) 66%, rgba(8, 11, 22, 0.7) 100%);
 }
 
 .aurora-fade {
@@ -356,7 +391,7 @@
   right: 0;
   bottom: 0;
   height: 180px;
-  z-index: 1;
+  z-index: 3;
   pointer-events: none;
   background: linear-gradient(180deg, rgba(250, 247, 242, 0) 0%, rgba(250, 247, 242, 0.55) 55%, #faf7f2 100%);
 }
@@ -393,7 +428,17 @@
   }
 }
 
+@media (max-width: 767px) {
+  .harbor-pan {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .harbor-pan {
+    animation: none !important;
+  }
+
   .aurora-glow {
     animation: none !important;
   }

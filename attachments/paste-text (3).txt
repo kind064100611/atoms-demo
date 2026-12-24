@@ -1,0 +1,210 @@
+# Add a scroll-driven résumé showcase to the existing Atoms site
+
+Update the existing résumé builder at `https://jinqiu.pub.atoms.world/` in place. The main deliverable is an animated résumé gallery: the actual résumé sheets must respond continuously to the visitor's vertical scrolling, not just animate once on entry. Keep the Midnight Aurora hero, free editing and previews, and the existing AI, draft, Stripe, and PDF flows. Use the supplied portraits and biography content below; no ZIP or earlier prompt is needed. Do not create another project or replace the current app. Verify this visual update in Preview before any production release.
+
+**Motion reference:** [Slackwater / Pierhead Atoms demo](https://1507077-b2188579f64b42a9813b90ee9e4644ce-1-v1.app.atoms.dev/) and its [source template's motion notes](https://github.com/8bsite/boat-tour-website-template#sections-and-motion). Borrow the interaction from its *The water we cover* section: vertical scrolling drives a pinned horizontal card sequence, and individual cards rise, tilt, and settle as they pass through the center. Adapt the motion to résumé sheets; do not copy the harbor branding, assets, text, page structure, or analytics. Do not substitute a decorative background animation for the moving résumé sheets.
+
+## 1. Use a moving harbor photo for the Midnight Aurora hero
+
+- Layer a real dusk harbor photo behind the hero. Use the direct URL `https://images.unsplash.com/photo-1781304433778-2c96cdb7c63e?auto=format&fit=max&w=1280&q=80` and store it as `midnight-harbour.jpg` in the project if possible. Source: [Antonio Vivace on Unsplash](https://unsplash.com/photos/sailboat-and-small-boat-docked-in-calm-water-at-dusk-yj_uTQROSp8), [Unsplash License](https://unsplash.com/license). Use a full-width cover crop with the boats visible toward the lower left. Keep the ink-navy base (`#080B16`), restrained cyan/violet tint, and shaded area behind the input. Remove the grid from the water. Do not conceal the boats under an opaque whole-hero overlay. Use the existing gradient as a fallback if the photo is unavailable and report the failure.
+- Recreate the reference's opening motion using a dedicated image layer: the **actual backdrop, including boats and water**, eases horizontally between about `translateX(-3%)` and `translateX(3%)` over about nine seconds each way, alternating continuously while the hero is visible. Overscan the image on both sides by about 6% and clip to the hero. Do not implement this as only a moving gradient. Pause when the hero is offscreen or the tab is hidden. Offer an accessible **Pause background motion** control on desktop; use a static photo on narrow screens and with reduced motion. No video, WebGL, or runtime AI.
+- Preserve the headline, main input, Generate résumé button, and selected-layout tag. Those elements and the readability overlay must stay still while the image moves. The decorative layer must not capture pointer events or obscure focus indicators. Fade the navy hero into the warm off-white gallery; do not change the independent scroll-driven résumé motion.
+
+## 2. Make the six résumé sheets respond to scroll
+
+- Use the six real one-page sample sheets below. Keep three visibly distinct layouts: **Classic** with one elegant column and inline dates; **Modern** with an education sidebar and a main experience column; and **Editorial** with a prominent nameplate and two balanced columns. The sheet contents, portraits, and layouts stay the same throughout the animation. Scroll changes framing and position, not the applicant's text or résumé structure.
+- **Desktop scroll stage:** Replace the static desktop grid with a wide, short sticky gallery just below the hero. Keep the stage in view while normal vertical page scroll drives a leftward horizontal rail from the first résumé to the sixth. Each sheet approaches the center slightly lower, smaller, and tilted; the centered sheet lifts, scales to its full display size, and settles flat so it is easy to scan. Neighboring sheets are visibly offset. Use a baseline range of roughly 15–25 px vertical travel, up to 6° tilt, and 0.87–1 scale; adjust if needed to keep the complete centered sheet visible. Release the stage after the sixth sheet so the visitor continues down the page without a scroll trap or excess blank space.
+- **Use progressive, reversible motion.** Map stage scroll position to continuous animation progress. The sheets must move mid-scroll, stop when scrolling stops (after at most brief smoothing), and reverse cleanly when scrolling back up. Do not implement this as a timed slideshow, an autoplay carousel, a one-time reveal, or just a hover tilt. Use native document scrolling, including trackpad, mouse wheel, keyboard, and scrollbar. Do not intercept wheel events, require horizontal wheel input, or replace the site's global scroll behavior.
+- **Keep controls usable.** On hover, keyboard focus, or tap, show only **Preview** and **Select** over the card. Do not put descriptions or action rows below individual sheets. Use visible focus indicators and accessible button names. Offer compact previous/next controls or labeled position dots for jumping to another sheet; these should move to the corresponding scroll position rather than maintaining a second, conflicting active-card state. When keyboard focus reaches an off-center card, reveal it before the user operates its controls. No layout is selected on load.
+- **Preview:** Open the requested sheet in an expanded, read-only view with a stable reading area. Let scrolling in the viewer make the preview sheet gently move into a flat, full-size reading position near the start (for example, from 96% scale to 100% over the first 100–150 px). After that, let the document scroll normally. Do not keep resizing the text while the visitor reads. Keep Close reachable, allow Escape, restore focus and the gallery position, and show the source and photo credits inside the viewer, outside the sheet. Opening or closing a preview must not select a layout.
+- **Select:** Store only the underlying layout, return to the homepage input, focus it, and preserve existing notes. Show one removable tag: `Use {name}'s layout`, for example **Use Elon Musk's layout**. Selecting another card replaces the tag. Do not copy sample content or photos into a user draft or start generation on selection. When the user later submits, a selected layout produces one résumé; no selection produces three layouts of the same résumé. Browsing, previewing, and selecting do not call AI or open checkout.
+- **Mobile and reduced motion:** If the screen is too narrow or short for a full sticky stage, show a normal stacked list or responsive grid with all six sheets and tap-accessible actions. With `prefers-reduced-motion: reduce`, use the static layout and stable expanded preview with no pinning, tilt, or smooth zoom. The content and actions must work without animation. No horizontal page overflow.
+- **Implementation:** If GSAP and ScrollTrigger are already available in the project, scope a `scrub` timeline to this gallery. Otherwise use a native sticky stage and viewport-based scroll progress, batching updates with `requestAnimationFrame`. Animate transforms on the display layer only. Keep the résumé markup and PDF layout independent of motion. Recalculate measurements after resizing or asset load, and remove listeners or timelines when leaving the page. Do not add Lenis just to match the reference; no WebGL or video is required.
+
+## 3. Load and credit the six portraits
+
+Fetch each exact JPEG URL below and save the file as a static asset in the current project if possible. Render that same asset in the sample thumbnail and the expanded preview. If the project cannot import remote files, try the direct JPEG as the image source and verify that it actually loads in Preview. Use the Commons source pages for attribution, not as image URLs. Do not swap in a different person, an AI-generated portrait, or a photo from an image search. If an image is blocked, report the affected URL instead of marking it complete. Keep photo credit, original source, and license in the expanded preview only; indicate any cropping or resizing. Crop Zuckerberg's photo around the face at the left and Obama's around the face and shoulders above the lectern.
+
+| Sample | Asset filename | Direct JPEG URL | Photo credit and license |
+|---|---|---|---|
+| Elon Musk | `elon-musk.jpg` | `https://upload.wikimedia.org/wikipedia/commons/0/06/Elon_Musk%2C_2018_%28cropped%29.jpg` | The Royal Society; photo source credits Debbie Rowe · [Commons](https://commons.wikimedia.org/wiki/File:Elon_Musk,_2018_%28cropped%29.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| Mark Zuckerberg | `mark-zuckerberg.jpg` | `https://upload.wikimedia.org/wikipedia/commons/f/f5/Mark_Zuckerberg_F8_2018_Keynote_%2826967376237%29.jpg` | Anthony Quintano · [Commons](https://commons.wikimedia.org/wiki/File:Mark_Zuckerberg_F8_2018_Keynote_%2826967376237%29.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Donald Trump | `donald-trump.jpg` | `https://upload.wikimedia.org/wikipedia/commons/e/e9/Donald_Trump_in_July_2024_%28cropped%29.jpg` | Gage Skidmore · [Commons](https://commons.wikimedia.org/wiki/File:Donald_Trump_in_July_2024_%28cropped%29.jpg) · [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) |
+| Barack Obama | `barack-obama.jpg` | `https://upload.wikimedia.org/wikipedia/commons/3/3d/Barack_Obama_by_Gage_Skidmore.jpg` | Gage Skidmore · [Commons](https://commons.wikimedia.org/wiki/File:Barack_Obama_by_Gage_Skidmore.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| Fei-Fei Li | `fei-fei-li.jpg` | `https://upload.wikimedia.org/wikipedia/commons/c/c7/Fei-Fei_Li_at_AI_for_Good_2017.jpg` | ITU Pictures · [Commons](https://commons.wikimedia.org/wiki/File:Fei-Fei_Li_at_AI_for_Good_2017.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) |
+| Satya Nadella | `satya-nadella.jpg` | `https://upload.wikimedia.org/wikipedia/commons/7/78/MS-Exec-Nadella-Satya-2017-08-31-22_%28cropped%29.jpg` | Brian Smale and Microsoft · [Commons](https://commons.wikimedia.org/wiki/File:MS-Exec-Nadella-Satya-2017-08-31-22_%28cropped%29.jpg) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+
+## 4. Use these complete one-page sample résumés
+
+Render all supplied English content for each sample: portrait, name and headline, summary, career history, education, and selected achievements. Use a single A4-proportion sheet per person. Aim to fill roughly 80–90% of the usable height with readable body type (at least 10.5 pt at full page size). Adjust section spacing and column widths before reducing type size. Never use filler, fabricated details, large blank areas, clipped text, or a second page.
+
+Label each sheet **Public biography sample · Unofficial and not endorsed**. Put biographical sources and photo credits inside the expanded preview, outside the sheet. Do not add seals, campaign or company logos, or signatures. Do not offer payment or PDF export for these public sample sheets.
+
+### 4.1 Elon Musk — Technology Founder · Modern
+
+**Portrait asset:** `elon-musk.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Technology executive and entrepreneur whose career spans internet services, electronic payments, electric vehicles, and space transportation. Selected work covers the transition from early commercial software to businesses that build and operate physical products.
+
+**Career experience**
+
+- **Tesla | Chief Executive Officer, appointed October 2008.** Joined the board in April 2004 and took on the chief executive role in 2008. The company's work includes passenger electric vehicles, charging infrastructure, and energy storage products.
+- **SpaceX | Founder, Chief Executive Officer and Chief Technology Officer, 2002.** Founded the space transportation company and held both executive and technical leadership roles. Its launch and spacecraft programs include Falcon 9 and Dragon.
+- **PayPal | Co-founder, early career.** Helped establish the electronic payments business that eBay acquired in October 2002.
+- **Zip2 | Co-founder, early career.** Built an internet software and services business that Compaq acquired in March 1999.
+
+**Education**
+
+- **University of Pennsylvania** — B.A., Physics.
+- **Wharton School, University of Pennsylvania** — B.S., Business.
+
+**Selected achievements and milestones**
+
+- **2006 · Tesla strategy.** Published a plan that proposed starting with a sports car and using that work to develop progressively more affordable electric vehicles.
+- **2017 · Model 3.** Tesla began delivering the Model 3, a step toward its lower-priced vehicle strategy.
+- **2020 · Commercial crew.** SpaceX and NASA launched the Demo-2 crewed test flight using Falcon 9 and Crew Dragon.
+
+**Sources:** [Tesla annual filing](https://www.sec.gov/Archives/edgar/data/1318605/000110465926053166/tm2611837d1_10ka.htm) · [Tesla 2006 strategy](https://www.tesla.com/fr_ma/secret-master-plan) · [Tesla 2017 annual report](https://www.sec.gov/Archives/edgar/data/1318605/000156459018002956/tsla-10k_20171231.htm) · [NASA Demo-2](https://www.nasa.gov/news-release/nasa-astronauts-launch-from-america-in-historic-test-flight-of-spacex-crew-dragon/).
+
+### 4.2 Mark Zuckerberg — Product Founder · Editorial
+
+**Portrait asset:** `mark-zuckerberg.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Consumer technology founder and chief executive. Co-founded Facebook and leads product strategy at Meta, whose businesses span social networking, messaging, and immersive computing.
+
+**Career experience**
+
+- **Facebook | Co-founder and Chief Executive Officer, from 2004.** Co-founded and launched the social networking service in 2004 while at Harvard. Continued leading the business after moving to California and as the product expanded beyond its early college audience.
+- **Facebook / Meta | Chair of the Board, from 2012.** Assumed the board chair role alongside the chief executive role, combining board leadership with executive responsibilities.
+- **Meta | Chief Executive Officer under the Meta name, from 2021.** Introduced the new company brand at Connect. The corporate name changed while Facebook continued as a product within a wider family of apps and technologies.
+
+**Education**
+
+- **Harvard University** — Studied computer science before relocating to California. No earned degree is claimed.
+
+**Selected achievements and milestones**
+
+- **2004 · Facebook launch.** The founding team launched a social network that began on campus and later expanded to audiences worldwide.
+- **2006 · News Feed.** Facebook introduced a feed of activity from people's connections, changing how updates appeared within the product.
+- **2012 and 2014 · Product portfolio.** Facebook announced acquisitions of Instagram and WhatsApp, respectively, expanding the company's photo-sharing and messaging products.
+- **2021 · Company rebrand.** Announced Meta as the umbrella brand at the company's Connect event.
+
+**Sources:** [Meta leadership biography](https://www.meta.com/about/leadership/mark-zuckerberg/) · [Meta proxy statement](https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm) · [Company history](https://www.meta.com/about/company-info/) · [Meta brand announcement](https://about.fb.com/news/2021/10/facebook-company-is-now-meta/).
+
+### 4.3 Donald J. Trump — Public Office and Business · Classic
+
+**Portrait asset:** `donald-trump.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Business executive and television host who entered elected office after a career in real estate development. Served as the 45th president of the United States and began a second, nonconsecutive term as the 47th president in January 2025.
+
+**Career experience**
+
+- **United States | 47th President, inaugurated January 2025.** Returned to federal executive office after the 2024 election.
+- **United States | 45th President, 2017–2021.** Held the first of two nonconsecutive terms. Signed federal tax legislation and nominated three Supreme Court justices during the term.
+- **The Apprentice | Host and Producer, 2004–2015.** Hosted and produced the business-competition television program after becoming a public figure in real estate.
+- **Real Estate Development | New York, pre-presidency.** Joined the family real estate business full time after graduation. Later projects included the redevelopment of the Commodore Hotel with Hyatt and development of Trump Tower on Fifth Avenue.
+
+**Education**
+
+- **Wharton School, University of Pennsylvania** — Bachelor's degree in economics, 1968.
+- **Fordham University** — Undergraduate study before transferring to the University of Pennsylvania.
+
+**Selected achievements and milestones**
+
+- **1987 · Publishing.** *The Art of the Deal* was published, presenting accounts of business deals and negotiation.
+- **2017 · Legislation.** Signed the Tax Cuts and Jobs Act into law on December 22.
+- **2017–2021 · Supreme Court nominations.** Nominated three justices who were confirmed during the first term.
+- **2025 · Second inauguration.** Began a second, nonconsecutive presidential term.
+
+**Sources:** [Donald J. Trump Presidential Library](https://www.trumplibrary.gov/trumps/president-donald-j-trump) · [University of Virginia Miller Center biography](https://millercenter.org/president/trump/life-presidency) · [IRS historical timeline, p. 45](https://www.irs.gov/pub/newsroom/irs-history-timeline_march-2019.pdf#page=45).
+
+### 4.4 Barack Obama — Public Service and Law · Classic
+
+**Portrait asset:** `barack-obama.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Public servant, attorney, and former law lecturer. Served two presidential terms after representing Illinois in the U.S. Senate and the Illinois State Senate. Earlier work centered on voting rights, constitutional law, and community organizing in Chicago.
+
+**Career experience**
+
+- **United States | 44th President, 2009–2017.** Served two terms. The first term included federal economic recovery legislation and an overhaul of health insurance law.
+- **U.S. Senate | Senator for Illinois, 2005–2008.** Represented Illinois in the U.S. Senate before resigning following the 2008 presidential election.
+- **Illinois State Senate | State Senator, 1997–2004.** Represented the state's 13th district and served on committees covering public health, welfare, and administrative rules.
+- **University of Chicago | Senior Lecturer, 1996–2004.** Taught law courses while also working in public service.
+- **Developing Communities Project | Organizer and later Director.** Worked with civic and neighborhood organizations on Chicago's South Side before attending law school.
+
+**Education**
+
+- **Harvard Law School** — J.D., 1991; served as president of the *Harvard Law Review*.
+- **Columbia University** — B.A., Political Science, 1983.
+
+**Selected achievements and milestones**
+
+- **2009 · Economic recovery.** Signed the American Recovery and Reinvestment Act.
+- **2009 · Nobel Peace Prize.** Received the prize for efforts in international diplomacy and cooperation.
+- **2010 · Health policy.** Signed the Affordable Care Act into law.
+
+**Sources:** [Barack Obama Presidential Library](https://www.obamalibrary.gov/obamas/president-barack-obama) · [U.S. Congressional Biographical Directory](https://history.house.gov/People/Listing/O/OBAMA%2C-Barack-%28O000167%29/) · [Nobel Prize facts](https://www.nobelprize.org/prizes/peace/2009/obama/facts/).
+
+### 4.5 Fei-Fei Li — AI Research and Academia · Editorial
+
+**Portrait asset:** `fei-fei-li.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Computer scientist working in computer vision, machine learning, and human-centered AI. Career highlights span benchmark development for visual recognition, academic research leadership, industry AI, and widening access to AI education.
+
+**Career experience**
+
+- **Stanford University | Sequoia Professor of Computer Science.** Leads research spanning computer and robotic learning, spatial intelligence, and ambient intelligence for healthcare. Directed the Stanford Artificial Intelligence Laboratory from 2013 to 2018.
+- **Stanford Institute for Human-Centered AI | Founding Co-Director, 2019.** Co-founded an interdisciplinary institute that brings technical research into conversation with the social sciences and humanities.
+- **Google Cloud | Vice President at Google and Chief Scientist of AI/ML, 2017–2018.** Held research and leadership roles focused on artificial intelligence and machine learning in a cloud computing organization.
+- **World Labs | Co-founder and Chief Executive Officer.** Co-founded an AI company focused on spatial intelligence and generative models.
+
+**Education**
+
+- **California Institute of Technology** — Ph.D., Electrical Engineering, 2005.
+- **Princeton University** — B.A., Physics, 1999.
+
+**Selected achievements and milestones**
+
+- **2009 · ImageNet.** Launched a large labeled image dataset; ImageNet and its associated challenge provided benchmarks for visual recognition research.
+- **AI education · AI4ALL.** Co-founded an educational nonprofit working to widen participation in AI.
+- **2025 · Engineering recognition.** Named a laureate of the Queen Elizabeth Prize for Engineering.
+
+**Sources:** [Stanford Computer Science](https://www.cs.stanford.edu/people/fei-fei-li) · [Caltech Alumni](https://www.alumni.caltech.edu/fei-fei-li/) · [AI4ALL](https://ai-4-all.org/our-people/fei-fei-li/) · [Stanford HAI award announcement](https://hai.stanford.edu/news/fei-fei-li-wins-queen-elizabeth-prize-for-engineering).
+
+### 4.6 Satya Nadella — Enterprise and Cloud Leadership · Modern
+
+**Portrait asset:** `satya-nadella.jpg` (see Step 3 for the URL and credit).
+
+**Professional summary:** Enterprise technology executive with a background in engineering, computer science, and business administration. Progressed through research, business products, and cloud infrastructure roles at Microsoft before becoming chief executive and later board chair.
+
+**Career experience**
+
+- **Microsoft | Chief Executive Officer, appointed February 2014; Board Chair, from 2021.** Chosen as CEO after leading enterprise and consumer teams. Added the chair role while continuing as CEO.
+- **Microsoft | Executive Vice President, Cloud and Enterprise.** Led the group's shift toward cloud infrastructure and services before becoming CEO.
+- **Microsoft | Earlier leadership roles, after joining in 1992.** Led research and development for the Online Services Division and served as a vice president in the Microsoft Business Division.
+- **Sun Microsystems | Technology staff, before 1992.** Worked on the technology staff before joining Microsoft.
+
+**Education**
+
+- **University of Chicago** — MBA.
+- **University of Wisconsin–Milwaukee** — Master's degree, Computer Science.
+- **Mangalore University** — Bachelor's degree, Electrical Engineering.
+
+**Selected achievements and milestones**
+
+- **Cloud infrastructure · Executive leadership.** Led Microsoft's Cloud and Enterprise group through a shift toward providing cloud services before moving into the CEO role.
+- **2016 · LinkedIn acquisition.** Microsoft completed the acquisition of the professional networking platform during Nadella's CEO tenure.
+- **2018 · GitHub acquisition.** Microsoft completed the acquisition of the software development platform.
+
+**Sources:** [Microsoft executive biography](https://news.microsoft.com/source/exec/satya-nadella/) · [CEO appointment](https://news.microsoft.com/source/2014/02/04/microsoft-board-names-satya-nadella-as-ceo) · [Microsoft annual filing](https://microsoft.gcs-web.com/static-files/1c864583-06f7-40cc-a94d-d11400c83cc8#page=18) · [LinkedIn acquisition](https://blogs.microsoft.com/blog/2016/12/08/microsoft-and-linkedin-begin-journey-to-empower-professionals-around-the-world-to-achieve-more/) · [GitHub acquisition](https://blogs.microsoft.com/blog/2018/10/26/microsoft-completes-github-acquisition/).
+
+## 5. Test in Atoms Preview
+
+- On desktop, scroll to the quarter, midpoint, and three-quarter positions in the gallery. Pause at each point: card position, size, and tilt must reflect where the scroll stopped. Scroll back up and verify the motion reverses. Verify that all six centered sheets are visible in order, each remains legible when centered, and normal scrolling resumes beyond the stage. Test reverse entry into the gallery from below and resize across the desktop breakpoint.
+- Open all six previews and check the correct portrait, complete one-page content, unchanged layout, and visible credits. Verify that the expanded viewer's opening motion settles into a stable reading view. Preview and close must preserve the selected layout and notes; Select must preserve typed text, return focus, and show the right tag.
+- Check at desktop and 375px widths, with keyboard only, on touch, and with reduced motion enabled. Confirm the fallback shows all six samples, neither gallery nor preview traps scrolling, and there are no broken images or errors. Confirm that the Midnight Aurora hero stays readable. On desktop, compare two views about three seconds apart without scrolling: the boats should move horizontally while the form stays fixed. Test the pause control and check for exposed edges. Confirm that gallery interactions do not call AI or trigger checkout.
+- Report what was implemented and tested, and any blockers. Stop in Preview for the owner to review the motion; do not publish this revision automatically.
+
+## 6. Release only after the owner approves this revision
+
+If the owner approves later, verify the existing production address in the **Publish** panel is exactly `https://jinqiu.pub.atoms.world/`. Let the security scan finish, then use **Update** on that existing address and check the live page in a fresh tab. Verify the scroll-driven gallery and one preview/select flow on the published version. Do not publish another site, bypass a blocked scan, enable live payments, or migrate test data. Clearly distinguish an Atoms Preview check from a verified production update.
