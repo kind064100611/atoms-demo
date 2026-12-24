@@ -1,0 +1,313 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 39 44% 96%;
+    --foreground: 216 26% 15%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 216 26% 15%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 216 26% 15%;
+
+    --primary: 18 73% 44%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 40 30% 92%;
+    --secondary-foreground: 216 26% 15%;
+
+    --muted: 40 27% 92%;
+    --muted-foreground: 214 10% 45%;
+
+    --accent: 22 65% 91%;
+    --accent-foreground: 18 79% 30%;
+
+    --destructive: 3 71% 41%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 40 25% 86%;
+    --input: 39 19% 77%;
+    --ring: 18 73% 44%;
+
+    --radius: 0.625rem;
+
+    --paper: 39 44% 96%;
+    --paper-deep: 40 33% 92%;
+    --surface: 0 0% 100%;
+    --ink: 216 26% 15%;
+    --ink-soft: 215 16% 27%;
+    --muted-ink: 214 10% 45%;
+    --line: 40 25% 86%;
+    --line-strong: 39 19% 77%;
+    --accent-strong: 18 73% 44%;
+    --accent-hover: 18 79% 36%;
+    --accent-ink: 18 79% 30%;
+    --accent-soft: 23 65% 91%;
+    --ok: 152 39% 30%;
+    --ok-soft: 148 30% 92%;
+    --warn: 32 80% 31%;
+    --warn-soft: 36 64% 90%;
+    --err: 3 71% 41%;
+    --err-soft: 6 72% 92%;
+
+    --sidebar-background: 39 44% 96%;
+    --sidebar-foreground: 216 26% 15%;
+    --sidebar-primary: 18 73% 44%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 40 33% 92%;
+    --sidebar-accent-foreground: 216 26% 15%;
+    --sidebar-border: 40 25% 86%;
+    --sidebar-ring: 18 73% 44%;
+  }
+
+  .dark {
+    --background: 39 44% 96%;
+    --foreground: 216 26% 15%;
+    --card: 0 0% 100%;
+    --card-foreground: 216 26% 15%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 216 26% 15%;
+    --primary: 18 73% 44%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 40 30% 92%;
+    --secondary-foreground: 216 26% 15%;
+    --muted: 40 27% 92%;
+    --muted-foreground: 214 10% 45%;
+    --accent: 22 65% 91%;
+    --accent-foreground: 18 79% 30%;
+    --destructive: 3 71% 41%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 40 25% 86%;
+    --input: 39 19% 77%;
+    --ring: 18 73% 44%;
+    --sidebar-background: 39 44% 96%;
+    --sidebar-foreground: 216 26% 15%;
+    --sidebar-primary: 18 73% 44%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 40 33% 92%;
+    --sidebar-accent-foreground: 216 26% 15%;
+    --sidebar-border: 40 25% 86%;
+    --sidebar-ring: 18 73% 44%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: "Public Sans", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--accent-strong));
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: hsl(var(--accent-soft));
+    color: hsl(var(--ink));
+  }
+}
+
+@layer components {
+  .font-display {
+    font-family: "Fraunces", Georgia, "Times New Roman", serif;
+    font-optical-sizing: auto;
+  }
+
+  .text-ink {
+    color: hsl(var(--ink));
+  }
+
+  .text-muted-ink {
+    color: hsl(var(--muted-ink));
+  }
+
+  .bg-paper {
+    background-color: hsl(var(--paper));
+  }
+
+  .bg-paper-deep {
+    background-color: hsl(var(--paper-deep));
+  }
+
+  .bg-surface {
+    background-color: hsl(var(--surface));
+  }
+
+  .border-line {
+    border-color: hsl(var(--line));
+  }
+
+  .border-line-strong {
+    border-color: hsl(var(--line-strong));
+  }
+
+  .eyebrow {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: hsl(var(--accent-ink));
+  }
+
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 44px;
+    padding: 0.7rem 1.25rem;
+    border-radius: 10px;
+    background-color: hsl(var(--accent-strong));
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1;
+    transition: background-color 160ms ease-out, transform 160ms ease-out;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    background-color: hsl(var(--accent-hover));
+    transform: translateY(-1px);
+  }
+
+  .btn-primary:active:not(:disabled) {
+    transform: translateY(0);
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 44px;
+    padding: 0.65rem 1.1rem;
+    border-radius: 10px;
+    background-color: hsl(var(--surface));
+    border: 1px solid hsl(var(--line-strong));
+    color: hsl(var(--ink));
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1;
+    transition: background-color 160ms ease-out, border-color 160ms ease-out;
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background-color: hsl(var(--paper-deep));
+  }
+
+  .btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 44px;
+    padding: 0.4rem 0.5rem;
+    color: hsl(var(--accent-ink));
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    border-radius: 8px;
+  }
+
+  .btn-ghost:hover {
+    color: hsl(var(--accent-hover));
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 36px;
+    padding: 0.35rem 0.85rem;
+    border-radius: 999px;
+    border: 1px solid hsl(var(--line-strong));
+    background: transparent;
+    color: hsl(var(--ink-soft));
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 160ms ease-out, color 160ms ease-out, border-color 160ms ease-out;
+  }
+
+  .chip:hover {
+    background-color: hsl(var(--paper-deep));
+  }
+
+  .chip-active {
+    background-color: hsl(var(--ink));
+    border-color: hsl(var(--ink));
+    color: #fff;
+  }
+
+  .chip-active:hover {
+    background-color: hsl(var(--ink-soft));
+  }
+
+  .field-input {
+    width: 100%;
+    min-height: 40px;
+    padding: 0.5rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid hsl(var(--line-strong));
+    background: hsl(var(--surface));
+    color: hsl(var(--ink));
+    font-size: 14px;
+    line-height: 1.4;
+  }
+
+  .field-input:focus {
+    outline: 2px solid hsl(var(--accent-strong));
+    outline-offset: 1px;
+    border-color: transparent;
+  }
+
+  .card-paper {
+    background: hsl(var(--surface));
+    border: 1px solid hsl(var(--line));
+    border-radius: 16px;
+    box-shadow: 0 1px 2px rgba(28, 36, 48, 0.05);
+  }
+
+  .prose-muted {
+    color: hsl(var(--muted-ink));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "title": "resume_drafts",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "access_token_hash": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "string",
+      "format": "text"
+    },
+    "answers_json": {
+      "type": "string",
+      "format": "text"
+    },
+    "resume_json": {
+      "type": "string",
+      "format": "text"
+    },
+    "contact_json": {
+      "type": "string",
+      "format": "text"
+    },
+    "selected_layout": {
+      "type": "string"
+    },
+    "available_layouts": {
+      "type": "string"
+    },
+    "detected_language": {
+      "type": "string"
+    },
+    "pending_questions_json": {
+      "type": "string",
+      "format": "text"
+    },
+    "status": {
+      "type": "string"
+    },
+    "paid": {
+      "type": "boolean"
+    },
+    "paid_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "access_token_hash",
+    "notes"
+  ],
+  "create_only": false
+}

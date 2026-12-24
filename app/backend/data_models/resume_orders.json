@@ -1,0 +1,50 @@
+{
+  "title": "resume_orders",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "draft_id": {
+      "type": "integer"
+    },
+    "stripe_session_id": {
+      "type": "string"
+    },
+    "amount_cents": {
+      "type": "integer"
+    },
+    "currency": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "environment": {
+      "type": "string"
+    },
+    "paid_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "draft_id",
+    "stripe_session_id",
+    "amount_cents",
+    "currency",
+    "status"
+  ],
+  "create_only": false
+}

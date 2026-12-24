@@ -1,0 +1,65 @@
+---
+last_updated: 2026-12-24T00:40:00Z
+---
+
+# Architecture Design
+
+## System Overview
+
+Draftline is an anonymous, account-free AI résumé builder on Atoms Cloud (FuncSea). A visitor pastes rough notes, optionally picks one of three layouts (Classic, Modern, Editorial), answers up to three follow-up questions if the notes are thin, edits the live preview inline, pays once for the draft, and downloads a one-page PDF.
+
+Draft access is scoped to the originating browser session: the backend issues a random access token once at draft creation; only its SHA-256 hash is stored. Every draft/checkout/verify/export call must present the matching token. Draft IDs alone grant nothing.
+
+## Tech Stack
+
+- Frontend: Vite + React 18 + TypeScript + Tailwind + shadcn/ui; `@metagptx/web-sdk` (`client.apiCall.invoke`) for all backend calls. Fonts: Fraunces + Public Sans (Google Fonts).
+- Backend: FastAPI (FuncSea template) under `app/backend`, SQLAlchemy 2.0 async, PostgreSQL via FuncSea.
+- AI: `AIHubService.gentxt` (non-streaming, model from `RESUME_AI_MODEL`, default `deepseek-v4-pro`) with strict JSON validation + one repair retry.
+- PDF: PyMuPDF `insert_htmlbox` on a single A4 page with embedded Liberation Serif/Sans + WenQuanYi (CJK fallback), selectable text, overflow detection.
+- Payments: Stripe hosted Checkout (one-time, `mode=payment`), server-derived amount/currency, verification by session->order->draft metadata + amount + currency + key mode; optional webhook.
+
+## Module Design
+| Module | Responsibility | Key Files |
+|--------|---------------|-----------|
+| Résumé API | Config, build, answer, draft get/update/delete, checkout, verify, export | `app/backend/routers/resume.py`, `routers/resume_webhook.py` |
+| AI drafting | Prompt, JSON extraction/validation, repair, questions/resume decision | `app/backend/services/resume_ai.py` |
+| PDF renderer | Three-layout HTML templates, A4 single page, overflow check | `app/backend/services/resume_pdf.py` |
+| Payments | Checkout session, verification, entitlement update | `app/backend/services/resume_payment.py` |
+| Shared helpers | Token hashing, access checks, rate limit, TTL cleanup, pricing | `app/backend/services/resume_common.py`, `schemas/resume.py` |
+| Frontend home | Hero notes sheet, layout pills, live sample gallery + preview dialog | `app/frontend/src/pages/Index.tsx`, `components/resume/*` |
+| Frontend studio | Questions step, inline editor, contact, save state, checkout, PDF export | `app/frontend/src/pages/ResumeStudio.tsx` |
+| Data layer | Types, API client, verbatim sample content, local token storage | `app/frontend/src/lib/resume/*` |
+
+## Data Model
+
+- `resume_drafts`: id, access_token_hash, notes, answers_json, resume_json, contact_json, selected_layout, available_layouts, detected_language, pending_questions_json, status, paid, paid_at, expires_at.
+- `resume_orders`: id, draft_id, stripe_session_id, amount_cents, currency, status, environment, paid_at.
+- `resume_rate_limits`: id, bucket_key (hash of IP+UA+action), action, created_at.
+- Generated public entity routers (`routers/resume_*.py`) were removed so drafts are never exposed via unscoped CRUD.
+
+## Tech Decisions
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| Draft privacy | Browser-held opaque token + hash in DB | Account-free MVP; IDs/URLs never grant access |
+| Draft expiry | `RESUME_DRAFT_TTL_HOURS` (default 24h), lazy cleanup on build + expired access returns 410 | Configurable, no scheduler; payable checkout never outlives draft |
+| AI structured output | Non-streaming, validate schema, one repair retry, 503 with notes preserved | Requirement: never invent facts, clear retryable errors |
+| Layout variants | One draft rendered in 1 or 3 layouts client-side; model called once | "Same draft and wording in all three" |
+| PDF | PyMuPDF HTML box, scale_low=1 then 0.9; reject if still overflowing | Real selectable-text one-page PDF, no screenshots |
+| Payment entitlement | `paid` on draft set only after Stripe-verified session matches draft/order/amount/currency/mode | Return URL alone cannot unlock |
+| Pricing | `RESUME_PRICE_CENTS` (default 500), `RESUME_CURRENCY` (default usd), shown before checkout | No invented price; configurable |
+
+## File Tree Plan
+
+- `app/backend/schemas/resume.py`, `services/resume_{common,ai,pdf,payment}.py`, `routers/resume.py`, `routers/resume_webhook.py`
+- `app/frontend/src/lib/resume/{types,samples,api,store}.ts`
+- `app/frontend/src/components/resume/{SiteHeader,ResumeSheet,SamplePreviewDialog}.tsx`
+- `app/frontend/src/pages/{Index,ResumeStudio}.tsx`
+- `DESIGN.md`
+
+## Implementation Guide
+
+- Frontend calls only `client.apiCall.invoke` with `/api/v1/resume/*`.
+- `PUT /api/v1/resume/draft` accepts `selected_layout: classic|modern|editorial|all` (`all` clears selection).
+- `POST /api/v1/resume/export` requires `paid=true` and returns `application/pdf`; `PdfOverflowError` -> 422 with shorten guidance.
+- Rate limiting on `POST /build` (default 10 per 10 min per IP+UA hash).
+- Env: `APP_AI_BASE_URL`/`APP_AI_KEY` (platform), `STRIPE_SECRET_KEY` (platform), optional `RESUME_AI_MODEL`, `RESUME_PRICE_CENTS`, `RESUME_CURRENCY`, `RESUME_DRAFT_TTL_HOURS`, `RESUME_RATE_LIMIT_COUNT`, `RESUME_RATE_LIMIT_WINDOW_MINUTES`, `STRIPE_WEBHOOK_SECRET`.

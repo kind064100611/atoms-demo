@@ -1,0 +1,35 @@
+---
+last_updated: 2026-12-24T00:50:00Z
+---
+
+# Requirements & Progress
+
+## Requirements Overview
+
+AI résumé builder (Draftline): notes -> optional layout -> follow-up questions only if needed -> editable preview (free) -> Download PDF -> one-time test payment -> real one-page PDF. Account-free, browser-session-scoped private drafts. Six verbatim sample biography cards, three real layouts. Test payments only; no public publishing.
+
+## User Stories
+
+- As a visitor, I paste rough notes and get either a résumé draft or up to three targeted questions.
+- As a visitor, I choose a layout or compare all three without losing my notes.
+- As a visitor, I edit text/bullets inline, refresh or return from canceled checkout, and keep my draft.
+- As a visitor, I pay once (test) to unlock PDF download for this draft and re-download after edits.
+
+## Task Breakdown
+| ID | Task | Assignee | Status | Deps |
+|----|------|----------|--------|------|
+| 1 | FuncSea template + resources + schema (drafts/orders/rate limits) | Alex | done | - |
+| 2 | Backend: AI drafting, draft access, PDF export, Stripe checkout/verify | Alex | done | 1 |
+| 3 | Frontend: homepage hero, layout selector, six-card live gallery, sample dialog | Alex | done | 2 |
+| 4 | Frontend: studio questions step, inline editor, checkout, export | Alex | done | 2 |
+| 5 | Lint/type-check/build validation | Alex | done | 3,4 |
+| 6 | Preview + UI verification (homepage render grade 5) | Alex | done | 5 |
+| 7 | Live Stripe test checkout | Alex | blocked | runtime STRIPE_SECRET_KEY is empty |
+
+## Progress Log
+
+- Template initialized (full), FuncSea resources READY, tables created; generated entity routers removed for privacy.
+- Backend résumé API + services compiled; frontend type-check, lint, and production build passed.
+- Live AI verified: substantial notes -> resume draft; sparse notes -> 3 follow-up questions -> answers -> resume. Wrong token 404, unpaid export 402.
+- PDF renderer verified for Classic/Modern/Editorial, CJK font coverage, and overflow detection.
+- Checkout/verify return 503 because runtime `STRIPE_SECRET_KEY` is empty (test key not configured for this app). Code path is complete; enable Stripe test payments to unblock.
