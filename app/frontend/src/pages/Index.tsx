@@ -4,8 +4,19 @@ import { AlertCircle, ArrowRight, Check, Loader2, Pause, Play, Sparkles, X } fro
 import SiteHeader from '@/components/resume/SiteHeader';
 import SampleGallery from '@/components/resume/SampleGallery';
 import SamplePreviewDialog from '@/components/resume/SamplePreviewDialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { errorDetail, buildResume } from '@/lib/resume/api';
-import { EXAMPLE_NOTES, SAMPLE_CARDS } from '@/lib/resume/samples';
+import { SAMPLE_CARDS } from '@/lib/resume/samples';
+import { EXAMPLES_BY_ID, takeNextExampleId } from '@/lib/resume/examples';
 import { saveActiveDraft } from '@/lib/resume/store';
 import { LAYOUTS, LAYOUT_LABELS, Layout, SampleCardData } from '@/lib/resume/types';
 import { cn } from '@/lib/utils';
@@ -34,6 +45,9 @@ export default function Index() {
   const [bgPaused, setBgPaused] = useState(false);
   const [heroVisible, setHeroVisible] = useState(true);
   const [docHidden, setDocHidden] = useState(false);
+  const [exampleAnnouncement, setExampleAnnouncement] = useState('');
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [lastExampleText, setLastExampleText] = useState<string | null>(null);
   const heroRef = useRef<HTMLElement>(null);
 
   const notesInputRef = useRef<HTMLTextAreaElement>(null);
@@ -91,9 +105,23 @@ export default function Index() {
     setSampleOpen(card);
   };
 
-  const handleExample = () => {
-    setNotes(EXAMPLE_NOTES);
+  const loadNextExample = () => {
+    const id = takeNextExampleId();
+    const example = EXAMPLES_BY_ID.get(id);
+    if (!example) return;
+    setNotes(example.text);
+    setLastExampleText(example.text);
     setError('');
+    setExampleAnnouncement(`Loaded fictional sample notes: ${example.name}, ${example.role}.`);
+  };
+
+  const handleExample = () => {
+    const untouched = notes.trim() === '' || notes === lastExampleText;
+    if (untouched) {
+      loadNextExample();
+    } else {
+      setReplaceOpen(true);
+    }
   };
 
   const handleGenerate = async () => {
@@ -137,12 +165,13 @@ export default function Index() {
         className="aurora-hero"
         data-bg-paused={bgPaused || !heroVisible || docHidden ? 'true' : 'false'}
       >
-        <div className="harbor" aria-hidden>
+        <div className="harbor-scene" aria-hidden>
           <div className="harbor-pan" />
+          <div className="harbor-blue" />
+          <div className="harbor-shade" />
         </div>
         <div className="aurora-glow aurora-glow-cyan" aria-hidden />
         <div className="aurora-glow aurora-glow-violet" aria-hidden />
-        <div className="harbor-shade" aria-hidden />
         <div className="aurora-fade" aria-hidden />
 
         <div className="relative z-10">
@@ -291,7 +320,40 @@ export default function Index() {
                 <kbd className="rounded border border-white/20 bg-white/5 px-1 text-[12px] text-[#dfe5f2]">Enter</kbd>{' '}
                 to generate.
               </p>
+
+              <p className="mt-1.5 text-[13px] leading-[1.5] text-[#93a0b8]">
+                <strong className="font-semibold text-[#c5ccdb]">Try an example</strong> loads fictional sample
+                notes (names and emails use example.com) into the box above so you can explore the builder. They
+                stay out of your drafts unless you choose to generate from them.
+              </p>
+
+              <p className="sr-only" role="status" aria-live="polite">
+                {exampleAnnouncement}
+              </p>
             </div>
+
+            <AlertDialog open={replaceOpen} onOpenChange={setReplaceOpen}>
+              <AlertDialogContent className="border-line bg-[#faf7f2]">
+                <AlertDialogHeader>
+                  <AlertDialogTitle className="font-display text-[22px] text-ink">
+                    Replace your notes with an example?
+                  </AlertDialogTitle>
+                  <AlertDialogDescription className="text-[14.5px] leading-[1.55] text-[#4a5563]">
+                    The notes box already has your own text. Loading a fictional example will replace what is
+                    there and can’t be undone. Your notes stay untouched if you cancel.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel className="min-h-[44px]">Keep my notes</AlertDialogCancel>
+                  <AlertDialogAction
+                    className="min-h-[44px] bg-[#c4501e] text-white hover:bg-[#a63f14]"
+                    onClick={loadNextExample}
+                  >
+                    Replace with an example
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
 
             {/* Layout selector */}
             <div className="mt-9 max-w-[1000px]">

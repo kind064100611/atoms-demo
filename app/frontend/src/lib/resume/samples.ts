@@ -489,9 +489,3 @@ export const SAMPLE_CARDS: SampleCardData[] = [
   },
 ];
 
-export const EXAMPLE_NOTES = `Alex Rivera — junior product designer, based in Austin.
-Did a UX design internship at Loom Labs (summer 2025): redesigned the onboarding flow, ran 6 user interviews, made Figma prototypes, shipped a simpler signup.
-Freelance for two local bakeries: menus, logos, and a small ordering page.
-BFA in Graphic Design from State University, graduated 2025. Coursework in interaction design and typography.
-Skills: Figma, prototyping, user research, basic HTML/CSS.
-Led a 4-person volunteer team building a community garden website.`;

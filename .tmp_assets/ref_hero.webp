@@ -1,0 +1,32 @@
+<!doctype html>
+<!--
+  Free website template by 8B: https://8b.com/templates/
+  Source: https://github.com/8bsite/boat-tour-website-template @db18998 (MIT, see LICENSE and CREDITS.md)
+  Photos: generated for this brand (see CREDITS.md) · Fonts: Google Fonts (OFL), self-hosted in public/fonts.
+  Migrated to React (Vite + TypeScript + React Router); scroll motion stays GSAP + ScrollTrigger + SplitText + Lenis in src/motion/siteMotion.ts.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" >
+    <meta name="viewport" content="width=device-width, initial-scale=1" >
+    <title data-mgx-overview="title">Slackwater — harbour boat trips from Custom House Quay, Wrenhaven</title>
+    <meta data-mgx-overview="description" name="description" content="Harbour rounds, lighthouse and seal runs and evening sails from Berth 4, Custom House Quay. Three boats, three skippers, up to eight departures a day from April to October." >
+    <meta name="generator" content="8B Templates" >
+    <meta property="og:type" content="website" >
+    <meta data-mgx-overview="og:title" property="og:title" content="Slackwater — harbour boat trips from Custom House Quay, Wrenhaven" >
+    <meta data-mgx-overview="og:description" property="og:description" content="Harbour rounds, lighthouse and seal runs and evening sails from Berth 4, Custom House Quay. Three boats, three skippers, up to eight departures a day from April to October." >
+    <meta data-mgx-overview="og:image" property="og:image" content="https://public-frontend-1300249583.cos.ap-nanjing.myqcloud.com/commonfile/defautl_logo_light.png" />
+    <meta name="twitter:card" content="summary_large_image" >
+    <link data-mgx-overview="icon" rel="icon" href="https://public-frontend-1300249583.cos.ap-nanjing.myqcloud.com/commonfile/defautl_logo_light.png" />
+    <link rel="preload" href="/fonts/nationalpark-d9233cd6.woff2" as="font" type="font/woff2" crossorigin >
+    <script type="module" crossorigin src="/assets/index-B0VHDGSR.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/router-vendor-BUv_3TQe.js">
+    <link rel="modulepreload" crossorigin href="/assets/ui-vendor-Bif0thRq.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-DdKI91C6.css">
+    <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml">
+    <meta data-mgx-overview="twitter:image" name="twitter:image" content="https://public-frontend-1300249583.cos.ap-nanjing.myqcloud.com/commonfile/defautl_logo_light.png" />
+</head>
+  <body>
+    <div id="root"></div>
+  <script src="https://public-frontend-cos.metadl.com/commonfile/appPlugins-prod-1795616324228.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script></body>
+</html>
