@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, Folder } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Brand } from './BuilderHome';
 import ToolFrame from './ToolFrame';
-import { api, submittedProject, takeSubmission, type Project } from './builderApi';
+import { api, submittedProject, takeSubmission, type Project, type Turn } from './builderApi';
 import { errorDetail } from '@/lib/resume/api';
 import './workspace.css';
 
@@ -30,61 +30,98 @@ function Projects(){
     <Link to="/" className="primary my-6 w-fit">New app <ArrowRight size={18}/></Link>
     {error||(!items?'Loading…':!items.length?'Your first project will appear here.':items.map(p=><Link className="project-row" key={p.id} to={`/projects/${p.id}/edit`}>{p.title}<ArrowRight size={18}/></Link>))}</section>;
 }
+function Timeline({turn,open}:{turn:Turn;open:()=>void}){
+  const plan=turn.plan;
+  return <article className="mb-5 text-sm"><p>{turn.request}</p>
+    {turn.reply&&<div>{turn.reply.replace(' Execution blocked pending verified isolation.', '')}</div>}
+    <ol className="ml-2 border-l border-slate-200 pl-4">{turn.events?.map(event=><li key={event} className="relative my-2 leading-5">
+      <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-sky-700"/>{event}
+      {event==='Plan ready'&&plan&&<dl className="mt-2 space-y-2 rounded-lg bg-slate-50 p-3 text-slate-700">
+        {Object.entries({Scope:plan.overview,Interactions:plan.interactions,Data:plan.persistence,Assumption:plan.assumption}).map(([label,value])=>value&&<div key={label}><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}
+      </dl>}
+      {event==='Clarification needed'&&<div className="mt-2 font-semibold">{plan?.question}</div>}
+      {event==='Revision saved'&&<div className="mt-1 text-xs leading-5 text-slate-600">Revision {turn.revision} · {turn.files?.length ? `${turn.revision===1?'Created':'Changed'}: ${turn.files.join(', ')}` : 'No source changes'}{turn.revision!>1&&!!turn.files?.length&&<div>Change summary: {plan?.overview}</div>}<br/><button onClick={open} className="font-semibold text-blue-800 underline">View current Code</button></div>}
+    </li>)}</ol>{turn.error&&<div className="text-red-800">{turn.error}</div>}
+  </article>;
+}
 function Editor({id}:{id:string}){
   const location=useLocation(),navigate=useNavigate();
   const isNew=id==='new';
   const [project,setProject]=useState<Project>();
-  const [showCode,setShowCode]=useState(false);
+  const [mode,switchMode]=useState('Preview');
   const [text,setText]=useState<string>(()=>isNew?location.state?.prompt||sessionStorage.getItem('similar')||'':'');
   const [busy,setBusy]=useState(false),[error,fail]=useState('');
+  const [pending,setPending]=useState('');
+  const chat=useRef<HTMLDivElement>(null);
+  const turns=project?.messages??[], last=turns[turns.length-1];
+  const running=last&&['planning','generating'].includes(last.state||'')&&Date.now()/1000-(last.updated||0)<240;
+  const waiting=busy||running;
+  const question=last?.state==='question';
+  const status=waiting?(last?.state==='generating'?'Building':'Planning'):error||last?.error?'Build failed':question?'Needs your answer':project?.files?'Saved':project||isNew?'Awaiting request':'Loading';
+  const empty=error||last?.error||(question?last.plan?.question:waiting?'Waiting for validated source…':project?.revision?'Legacy revision retained. Submit a change to generate source.':isNew||project?'Describe your app to get started.':'Loading project…')||'';
+  const path='/'+id;
   async function send(p:Project|undefined,request:string){
-    if(!request.trim() || busy)return;
-    if (/^(?:切换到编辑模式|进入编辑模式|编辑模式|edit mode|switch to edit mode)[。.!！]?$/i.test(request.trim())) {
-      fail('');
-      setText('');
-      document.querySelector<HTMLTextAreaElement>('.agent textarea')?.focus();
-      return;
-    }
-    setBusy(true);fail('');
+    if(!request.trim()||busy)return;
+    setBusy(true);fail('');setPending(request);
     try{
       if(!p){
         const created=await api<Project>('',{text:request});sessionStorage.removeItem('similar');
         navigate(submittedProject(created.id),{replace:true});return;
       }
-      const updated=await api<Project>(`/${id}/generate`,{text:request,revision:p.revision});
-      setProject(updated);setText('');
-    }catch(e){fail(errorDetail(e,'Generation failed. Check the runtime AI configuration and retry.'));setText(request)}finally{setBusy(false)}
+      const turn=await api<Turn>(path+'/plan',{text:request,revision:p.revision});
+      setProject(prev=>prev&&({...prev,messages:[...prev.messages.filter(item=>item.job!==turn.job),turn]}));
+      setPending('');setText('');
+      if(turn.state==='question')return;
+      const updated=await api<Project>(path+'/generate',{job:turn.job,revision:p.revision});
+      setProject(updated);
+    }catch(e){
+      setText(request);fail(errorDetail(e,'Could not complete this build. Retry the request.'));
+      if(p)try{setProject(await api<Project>(path))}catch{/* retain current source */}
+    }finally{setPending('');setBusy(false)}
   }
   useEffect(()=>{
     if(isNew)return;
     let live=true;
-    api<Project>('/'+id).then(p=>{
+    api<Project>(path).then(p=>{
       if(!live)return;
       setProject(p);
-      if (!p.revision) {
-        setText(p.idea);
-        if (takeSubmission(p.id)) void send(p, p.idea);
-      }
+      if(!p.revision&&!p.messages.length){setText(p.idea);if(takeSubmission(p.id))void send(p,p.idea)}
     }).catch(e=>{if(live)fail(errorDetail(e,'Could not open project.'))});
     return ()=>{live=false};
   },[id]);
-  const status=busy?'Generating…':project?.revision?`Revision ${project.revision}`:isNew||project?'Awaiting request':error?'Unavailable':'Loading…';
+  useEffect(()=>{
+    if(!waiting||isNew)return;
+    let live=true,checking=false;
+    const timer=window.setInterval(async()=>{
+      if(checking)return;
+      checking=true;
+      try{
+        const update=await api<Pick<Project,'messages'|'revision'>>(path+'/timeline');
+        if(!live)return;
+        if(update.revision!==(project?.revision??0)){
+          const current=await api<Project>(path);if(live)setProject(current);
+        }else setProject(p=>p&&p.revision===update.revision?{...p,messages:update.messages}:p);
+      }catch{/* The generation response remains authoritative. */}finally{checking=false}
+    },1000);
+    return ()=>{live=false;clearInterval(timer)};
+  },[waiting,path,project?.revision,isNew]);
+  useEffect(()=>{if(chat.current)chat.current.scrollTop=chat.current.scrollHeight},[last?.job,last?.events?.length,pending]);
+  async function loaded(){
+    const saved=turns.find(t=>t.revision===project?.revision);
+    if(!saved?.job||saved.events?.includes('Preview loaded'))return;
+    try{
+      const result=await api<Turn>(path+'/loaded',{job:saved.job,revision:saved.revision});
+      setProject(p=>p&&({...p,messages:p.messages.map(t=>t.job===result.job?result:t)}));
+    }catch{fail('Preview opened but its status could not be saved. Reload the project.')}
+  }
   return <div className="desk"><section className="agent"><h1>{project?.title||'New project'}</h1><h2>Agent conversation</h2>
-      <div className="chat">{project?.messages.map((m,i)=><div key={i}><p>{m.request}</p><p>{m.reply.replace(' Execution blocked pending verified isolation.', '')}</p></div>)}
-      {project&&!project.revision&&<p>{project.idea}</p>}
+    <div className="chat" ref={chat} aria-live="polite">
+      {turns.map((turn,i)=><Timeline key={turn.job||i} turn={turn} open={()=>switchMode('Code')}/>)}
+      {pending&&last?.request!==pending&&<p>{pending}</p>}
       {isNew&&<p>Start with this suggestion or write your own. No demo data has been copied.</p>}
-      {busy&&<p role="status">Building and validating your tool…</p>}
+      {waiting&&<div role="status" className="text-sm text-slate-600">{last?.state==='generating'?'Waiting for source and validation…':'Waiting for the project plan…'}</div>}
     </div>
-    {error&&<div className="issue" role="alert">{error} <button className="underline" disabled={busy} onClick={()=>{
-      if(!project&&!isNew){window.location.reload();return}
-      fail('');
-      document.querySelector<HTMLTextAreaElement>('.agent textarea')?.focus();
-    }}>{!project&&!isNew?'重新加载':'修改描述'}</button></div>}
-    <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder="Describe a change…" maxLength={2000} value={text} disabled={busy} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={busy||!text.trim()||(!project&&!isNew)}>{project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>
-  </section><section className="canvas">
-    <h2><button aria-pressed={!showCode} onClick={()=>setShowCode(false)}>Preview</button>
-      {project?.files && <button className="text-sm aria-pressed:underline" aria-pressed={showCode} onClick={()=>setShowCode(true)}>Code</button>}
-      <span className="badge" role="status">{status}</span></h2>
-    {project?.revision ? <ToolFrame key={project.revision} project={project} code={showCode}/> : <p>{busy?'正在生成源码…':'描述你的应用，生成后即可在这里预览。'}</p>}
-  </section></div>;
+    {!waiting&&(error||last?.error||last?.state==='planned'||running===false&&['planning','generating'].includes(last?.state||''))&&<div className="issue" role="alert">{error||last?.error||'Build interrupted.'} <button className="underline" onClick={()=>!project&&!isNew?window.location.reload():void send(project,text.trim()||last?.request)}>Retry</button></div>}
+    <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder={question?'Answer the question above…':project?.revision?'Describe a change…':'Describe your app…'} maxLength={2000} value={text} disabled={waiting} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={waiting||!text.trim()||(!project&&!isNew)}>{question?'Send answer':project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>
+  </section><ToolFrame project={project} mode={mode} switchMode={switchMode} status={status} empty={empty} onReady={loaded}/></div>;
 }

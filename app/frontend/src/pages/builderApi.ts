@@ -11,16 +11,22 @@ export function takeSubmission(id: string) {
   return true;
 }
 
+export interface Turn {
+  job?:string; request:string; reply?:string; updated?:number;
+  state?:'planning'|'planned'|'question'|'generating'|'failed'|'saved';
+  events?:string[]; error?:string; revision?:number; files?:string[];
+  plan?:{overview:string; interactions:string; persistence:string; assumption:string; question:string};
+}
 export interface Project {
   id:string; title:string; idea:string; revision:number;
-  messages:{request:string;reply:string}[];
+  messages:Turn[];
   files:Record<'index.html'|'styles.css'|'app.js',string>|null;
   execution:'isolated-vm';
   records:unknown[];
 }
 export async function api<T>(path:string,data?:Record<string,unknown>):Promise<T>{
   try {
-    const response=await client.apiCall.invoke({url:'/api/v1/builder'+path,method:data?'POST':'GET',data});
+    const response=await client.apiCall.invoke({url:'/api/v1/builder'+path,method:data?'POST':'GET',data,options:{timeout:225000}});
     return response.data as T;
   } catch (error) {
     const e=error as {data?:{detail?:unknown};response?:{data?:{detail?:unknown};status?:number};message?:string;status?:number};

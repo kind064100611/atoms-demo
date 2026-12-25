@@ -18,7 +18,8 @@ from dependencies.auth import get_current_user
 from models.auth import User
 from models.builder_projects import BuilderProjects as Project
 from models.builder_records import BuilderRecords as Record
-from services.builder_ai import generate
+from services.builder_ai import generate, plan
+from time import time
 from services.builder_rules import Operation, Strict
 
 logger = logging.getLogger(__name__)
@@ -131,23 +132,124 @@ async def project(pid: str, user: Owner):
         return dict(**view(p), records=await records(db, user.id, pid))
 
 
-@router.post('/{pid}/generate')
-async def revise(pid: str, body: Change, user: Owner):
-    async with store() as db:
-        _, current = await load(db, user.id, pid, body.revision)
-    stage.set('AI')
-    logger.info('builder ref=%s stage=AI start', trace.get())
-    previous = current['versions'][-1] if current['versions'] else None
-    spec = await generate(previous, body.text)
-    logger.info('builder ref=%s stage=AI validated', trace.get())
+class Job(Strict):
+    job: str = Field(min_length=36, max_length=36)
+    revision: int = Field(ge=0)
+
+
+def context_for(p, text):
+    return dict(idea=p['idea'], request=text, requirements=p.get('requirements', [])[-12:],
+                recent=p['messages'][-6:], current=p['versions'][-1] if p['versions'] else None)
+
+
+def last_job(p, job):
+    if not p['messages'] or p['messages'][-1].get('job') != job:
+        raise HTTPException(409, 'A newer request has replaced this build. Reload to continue.')
+    return p['messages'][-1]
+
+
+async def progress(owner, pid, job, event, **fields):
+    async with store(True) as db:
+        row, p = await load(db, owner, pid, lock=True)
+        turn = last_job(p, job)
+        if event not in turn['events']:
+            turn['events'].append(event)
+        turn.update(fields, updated=time())
+        row.body = json.dumps(p)
+        return turn
+
+
+async def failure(owner, pid, job, exc):
+    detail = exc.detail if isinstance(exc, HTTPException) else 'Could not complete the build. Retry your request.'
+    await progress(owner, pid, job, 'Build failed', error=detail, state='failed')
+    if not isinstance(exc, HTTPException):
+        raise HTTPException(503, detail) from None
+
+
+@router.post('/{pid}/plan')
+async def prepare(pid: str, body: Change, user: Owner):
+    job = str(uuid4())
     async with store(True) as db:
         row, p = await load(db, user.id, pid, body.revision, lock=True)
-        p['versions'].append(spec.model_dump(by_alias=True))
-        p['revision'] += 1
-        p['title'] = row.title = spec.title
-        p['messages'].append(dict(request=body.text, reply=f'{spec.title} · 已保存第 {p["revision"]} 版源码。'))
+        history = p['messages']
+        last = history[-1] if history else {}
+        if last.get('state') in ('planning','generating') and time()-last['updated'] < 240:
+            raise HTTPException(409, 'Another build is already running.')
+        if last.get('state') in ('planning','planned','generating'):
+            last.update(state='failed', error='The previous build was interrupted.')
+            last['events'].append('Build interrupted')
+        context = context_for(p, body.text)
+        history.append(dict(job=job, request=body.text, events=['Request received'], state='planning', updated=time()))
         row.body = json.dumps(p)
-        return dict(**view(p), records=await records(db, user.id, pid))
+    try:
+        stage.set('PLAN')
+        public = await plan(context)
+        question = public['question']
+        return await progress(user.id, pid, job, 'Clarification needed' if question else 'Plan ready',
+                              plan=public, state='question' if question else 'planned')
+    except Exception as exc:
+        await failure(user.id, pid, job, exc)
+        raise
+
+
+@router.get('/{pid}/timeline')
+async def timeline(pid: str, user: Owner):
+    async with store() as db:
+        _, p = await load(db, user.id, pid)
+        return dict(messages=p['messages'],revision=p['revision'])
+
+
+@router.post('/{pid}/generate')
+async def revise(pid: str, body: Job, user: Owner):
+    async with store(True) as db:
+        row, p = await load(db, user.id, pid, body.revision, lock=True)
+        turn = last_job(p, body.job)
+        if turn['state'] != 'planned':
+            raise HTTPException(409, 'This plan is not awaiting generation.')
+        turn.update(state='generating', updated=time())
+        turn['events'].append('Generating source')
+        row.body = json.dumps(p)
+        context = context_for(p, turn['request'])
+        context['plan'] = turn['plan']
+        previous = context.pop('current')
+
+    async def candidate():
+        await progress(user.id, pid, body.job, 'Candidate received')
+
+    try:
+        stage.set('AI')
+        spec = await generate(previous, turn['request'], context, candidate)
+        saved = spec.model_dump(by_alias=True)
+        before = (previous or {}).get('files', {})
+        changed = [name for name, value in saved['files'].items() if before.get(name) != value]
+        await progress(user.id, pid, body.job, 'Validation passed')
+        async with store(True) as db:
+            row, p = await load(db, user.id, pid, body.revision, lock=True)
+            turn = last_job(p, body.job)
+            p['versions'].append(saved)
+            p['revision'] += 1
+            p['title'] = row.title = spec.title
+            p.setdefault('requirements', []).append(dict(request=turn['request'], plan=turn['plan']))
+            turn['events'].append('Revision saved')
+            turn.update(revision=p['revision'], files=changed, state='saved', updated=time())
+            row.body = json.dumps(p)
+            return dict(**view(p), records=await records(db, user.id, pid))
+    except Exception as exc:
+        await failure(user.id, pid, body.job, exc)
+        raise
+
+
+@router.post('/{pid}/loaded')
+async def preview_loaded(pid: str, body: Job, user: Owner):
+    async with store(True) as db:
+        row, p = await load(db, user.id, pid, body.revision, lock=True)
+        for turn in reversed(p['messages']):
+            if turn.get('job') == body.job and turn.get('revision') == body.revision:
+                if 'Preview loaded' not in turn['events']:
+                    turn['events'].append('Preview loaded')
+                    row.body = json.dumps(p)
+                return turn
+        raise HTTPException(404, 'Revision not found.')
 
 
 @router.post('/{pid}/records')

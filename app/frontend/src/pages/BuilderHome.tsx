@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, ArrowUpRight, Folder, Sparkles, ListChecks, Wallet, BookOpen, ExternalLink, Maximize, Minimize, X, Pause, Play } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Folder, Sparkles, Calculator, FileText, Gamepad2, ExternalLink, Maximize, Minimize, X, Pause, Play } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { api, submittedProject, type Project } from './builderApi';
@@ -13,9 +13,9 @@ const demos = [
   ['snake','Snake','Game','Steer with the arrow keys or touch controls. Eat the fruit and beat your best score.','制作一款可玩的贪吃蛇小游戏，深蓝背景、绿色蛇身、金色星星食物，支持键盘和触屏，吃到 20 颗星星获胜。'],
 ];
 const suggestions = [
-  [ListChecks,'Task tracker','Build a task tracker with due dates, priorities and a complete action.'],
-  [Wallet,'Expense tracker','Track expenses by amount, category and date, with a reimbursement action.'],
-  [BookOpen,'Reading list','Build a reading list with author, title, start reading and finish actions.'],
+  [Calculator,'Calculator','Build a calculator with a keypad, keyboard input, decimals, the four basic operations, and a clear divide-by-zero error. Save calculation history and show it again after reload.'],
+  [FileText,'Résumé Builder','Build a one-page résumé editor with sections for contact details, experience, projects, education, and skills. Show a live preview as I type and save an editable draft I can reopen.'],
+  [Gamepad2,'Snake','Build a playable Snake game with keyboard and touch controls, food, scoring, collisions, restart, and a highest score that survives reload.'],
 ] as const;
 
 export function Brand(){return <Link className="brand" to="/"><svg width="34" height="34" viewBox="0 0 36 36" fill="currentColor"><path d="M3 26 22 3l-6 22zM24 4l8 21H19zM2 28h32l-6 5H8z"/></svg>Draftline</Link>}
@@ -101,10 +101,16 @@ export default function BuilderHome(){
   return <main className="builder"><div className="sky" data-paused={paused}><div className="harbor-pan"/></div>
     <nav className="topbar"><Brand/><Link to="/projects"><Folder size={19}/> My projects</Link></nav>
     <div className="intro"><h1>What will you build?</h1><p>Describe your idea and turn it into a working app with AI.</p>
-      <form onSubmit={e=>{e.preventDefault();void submit()}}><Sparkles size={22}/><textarea ref={input} aria-label="App idea" maxLength={2000} placeholder="Describe the app you want to build..." value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void submit()}}}/>
+      <form onSubmit={e=>{e.preventDefault();void submit()}}><Sparkles size={22}/><textarea ref={input} aria-label="App idea" maxLength={2000} placeholder="Describe the app you want to build..." value={text} onChange={e=>setText(e.target.value)}/>
         <button disabled={busy||loading} className="primary">{busy?'Starting…':'Build my app'} <ArrowRight size={19}/></button></form>
       {error&&<div className="issue" role="alert">{error}</div>}
-      <div className="suggestions">{suggestions.map(([Icon,label,prompt])=><button key={label} onClick={()=>{setText(prompt);input.current?.focus()}}><Icon size={17}/>{label}</button>)}</div>
+      <div className="suggestions">{suggestions.map(([Icon,label,prompt])=><button type="button" key={label} onClick={()=>{
+        const custom=text.trim()&&!suggestions.some(([, ,example])=>example===text);
+        if(!custom||window.confirm('Replace your current idea with this example?')){
+          setText(prompt);setError('');
+        }
+        input.current?.focus();
+      }}><Icon size={17}/>{label}</button>)}</div>
       <button className="motion" aria-label={paused?'Resume harbor motion':'Pause harbor motion'} onClick={()=>pause(!paused)}>{paused?<Play size={15}/>:<Pause size={15}/>}</button>
     </div><Gallery/>
   </main>;

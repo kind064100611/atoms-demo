@@ -16,7 +16,7 @@ function frameSource() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"></head><body><script nonce="${nonce}">${runtime}</script></body></html>`;
 }
 
-export default function OfflineFrame({project}:{project:Project}) {
+export default function OfflineFrame({project,onReady}:{project:Project;onReady:()=>void}) {
   const [source]=useState(frameSource);
   const [error,setError]=useState('');
   const [ready,setReady]=useState(false);
@@ -33,7 +33,7 @@ export default function OfflineFrame({project}:{project:Project}) {
     port1.onmessage=async ({data})=>{
       if(data?.type==='ready'){
         if(frame.current)frame.current.dataset.ready='true';
-        setReady(true);frame.current?.focus();return;
+        setReady(true);onReady();return;
       }
       if(data?.type==='error'){setError(String(data.message));return}
       if(data?.type!=='data')return;

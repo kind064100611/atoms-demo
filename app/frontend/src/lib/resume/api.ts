@@ -25,7 +25,7 @@ export async function fetchConfig(): Promise<ResumeConfig> {
 
 export async function buildResume(notes: string, selectedLayout: Layout | null): Promise<DraftState> {
   const response = await client.apiCall.invoke({
-    url: '/api/v1/resume/build',
+    url: '/api/v1/resume/demo/build',
     method: 'POST',
     data: { notes, selected_layout: selectedLayout },
     options: { timeout: 180_000 },

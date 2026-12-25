@@ -39,6 +39,8 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 19 | V2 untrusted runtime and evaluator acceptance | Alex | blocked | No verified credential-free execution environment with enforced egress denial |
 | 20 | 已保存源码的离线虚拟机预览、键盘与触控、项目数据桥 | Alex | done | 独立 iframe 内 QuickJS |
 | 21 | 虚拟机能力、构建、离线交互检查 | Alex | done | 模拟 DOM 样例通过，私有游戏及实际浏览器隔离未验证 |
+| 22 | V3 exact suggestions, tabs, persisted plan and source events via deepseek-v4-pro, free demo PDF quota | Alex | done | Preview only; shell and sandbox retained |
+| 23 | V3 isolated plan, revision, PDF, runtime and UI checks | Alex | done | Prompt handlers, homepage, kiln log edit/reopen/rejection, PDF 10→9 and cap, build and VM fixture passed; authenticated browser flows, tab state and cross-tab downloads unverified |
 
 ## Progress Log
 

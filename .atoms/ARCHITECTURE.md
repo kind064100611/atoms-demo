@@ -23,6 +23,8 @@ Draft access is scoped to the originating browser session: the backend issues a 
 - Payments: Stripe hosted Checkout (one-time, `mode=payment`), server-derived amount/currency, verification by session->order->draft metadata + amount + currency + key mode; optional webhook.
 
 ## Module Design
+
+- V3: Owner-scoped plan and generation jobs persist public events and changed filenames in project history. Preview remains mounted during read-only Code viewing; VM readiness triggers the loaded event. Draftline demo builds and browser grants use distinct ledger actions; successful PDF renders consume a browser grant under a row lock, separate from paid checkout.
 | Module | Responsibility | Key Files |
 |--------|---------------|-----------|
 | Résumé API | Config, build, answer, draft get/update/delete, checkout, verify, export | `app/backend/routers/resume.py`, `routers/resume_webhook.py` |

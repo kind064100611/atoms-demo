@@ -1,0 +1,50 @@
+# V3 — Example prompts, Preview/Code tabs, and visible agent progress
+
+Update the existing Atoms app builder in place. Keep the harbor background, the scrolling showcase, all three playable demos, project ownership, and saved records. This is a follow-up to V2: V2 defines real source generation and isolated execution; V3 improves the homepage and workspace without replacing those requirements. If V2 has not been implemented yet, finish real source generation first. Do not present the old JSON definition or a fixed game renderer as generated source. Do not publish automatically.
+
+## 1. Replace the three homepage suggestions
+
+Remove **Task tracker**, **Expense tracker**, and **Reading list** below the homepage prompt box. Replace them with exactly these three example-prompt buttons:
+
+| Button | Text to fill into the composer |
+|---|---|
+| **Calculator** | Build a calculator with a keypad, keyboard input, decimals, the four basic operations, and a clear divide-by-zero error. Save calculation history and show it again after reload. |
+| **Résumé Builder** | Build a one-page résumé editor with sections for contact details, experience, projects, education, and skills. Show a live preview as I type and save an editable draft I can reopen. |
+| **Snake** | Build a playable Snake game with keyboard and touch controls, food, scoring, collisions, restart, and a highest score that survives reload. |
+
+- Clicking a suggestion fills the existing composer with editable text and focuses it. It does not start generation, sign in, navigate to a demo, create a project, or call AI. If unrelated custom input would be replaced, ask first. The visitor must still click **Build my app** to submit.
+- The cards in the scrolling showcase still open their interactive demos when clicked. Do not conflate the suggestion buttons with the demo cards. A generated result receives the same genuine AI workflow whether the user started from a suggestion or typed an original idea. Do not route these labels to prewritten apps.
+
+## 2. Make Preview and Code two clear workspace modes
+
+- Keep **Agent conversation** on the left. On the right, show two fixed, adjacent tabs, **Preview** and **Code**. Open **Preview** by default. Keep both labels visible and use a proper accessible selected state with keyboard navigation. No modal or new browser tab is required to switch modes.
+- **Preview** runs the current working revision in the existing isolated browser runtime. If there is no valid revision yet, show the actual pending or error state instead of a prebuilt app. **Code** is read-only in V3: show the actual files for the same revision in a small file tree and viewer, for example `index.html`, `styles.css`, and `app.js`. If a starter has real source in the workspace, use its actual files; do not fabricate source for a showcase-only demo.
+- Show the revision number in both tabs. Switching tabs must not create a new generation request, reset the workspace, discard edits, erase application data, or restart the running app. After a failed update, keep both tabs on the same last-known-good revision until a new valid revision is ready. Do not call a JSON configuration dump the generated code.
+
+## 3. Understand the requirement before building or editing
+
+- Use the project's existing server-side runtime AI integration; do not assume it has the behavior of Atoms' own development Agent. Give the model the visitor's request, the relevant confirmed project requirements and recent turns, the latest working source for an edit, and the supported runtime and data capabilities. Keep the public demos separate. Do not add a router that categorizes the user into fixed games or app types.
+- Have the model return a short **public build plan** before code generation starts: what the app will do, the key interactions, what should be saved, and any material assumption. This can be a small structured output rendered in the conversation, not a separate product specification. If one missing decision would change the app materially or risk existing records, ask one focused clarification before making that change. Otherwise proceed with sensible defaults; do not require a plan-approval click on every build.
+- Generate or revise actual source files using the approved V2 runtime boundaries. Store the project requirements, code revision, and application records separately. Carry forward the selected behavior and existing data when revising the app. Validate each response and do not overwrite the last working revision on failure. The model does not decide whether validation or authorization succeeded.
+
+## 4. Show public plans, real status, and intermediate results in Agent conversation
+
+Use a short timeline for each request. Show what the visitor asked, followed by the public plan or a clarification, then progress and artifacts from the **actual** generation job. Never request or reveal private chain-of-thought, hidden model reasoning, system prompts, secrets, or raw internal logs. Showing a plan does not mean exposing private reasoning.
+
+- **Real events, not a timer:** for a typical build, show `Request received` → `Plan ready` → `Generating source` → `Candidate received` → `Validation passed` → `Revision saved` → `Preview loaded`. Emit each only when the backend or preview actually reaches it. An opaque model call can show one honest waiting state until it returns. Use the app's existing streaming support or persisted job-status updates; do not simulate steps while waiting.
+- **Intermediate results:** show a compact summary of pages or main components, interactions, and data to persist when the plan exists. After receiving and validating the source, show the real files created or changed and link to **Code**. For edits, show a short change summary. If validation fails, show the safe actionable error and offer retry; do not expose unsafe candidate code as a running preview.
+- **Be precise about verification:** `Preview loaded` means the preview loaded, not that its features were tested. Report a test only if one actually ran and record its result. Store the plan, relevant status events, and final revision reference so the conversation remains meaningful after reopening; do not store hidden reasoning.
+
+## 5. Restore PDF download after a visitor generates a résumé
+
+- Keep **Preview** as the only action on the homepage showcase cards. Do not add download controls to the gallery thumbnails, read-only sample sheets, empty inputs, or unfinished follow-up screens. **After a visitor generates their own résumé in the trusted Draftline demo**, show a **Download PDF** button in the résumé editor, whether opened inside the showcase or in its standalone demo tab. This supersedes the older instruction to hide all downloads in the demo editor. Keep the generated-app sandbox restrictions from V2; this is a feature of Draftline's own editor, not permission for arbitrary preview code to download files.
+- Do not merely unhide the old paid-only button. As Stripe is not configured, preserve the earlier free-demo requirement: **the first 10 new successful PDF exports per browser are free**, with no card prompt, fake payment, or Stripe redirect. If the existing backend has not implemented free export, add an explicit server-controlled demo mode with a stored browser allowance. Keep existing draft access-token, expiry, and allowed-layout checks. Do not mark the draft paid or remove checks from the original paid path outside demo mode. Fail visibly if backend authorization is unavailable rather than pretending the download worked.
+- Save the latest changes first and use the existing server PDF renderer to return a real, one-page PDF with selectable text. Export the currently chosen layout, even when three previews are available. Show remaining free downloads, decrement only on a successful new export, and keep the draft editable on failure or when the allowance is exhausted. Reloading, changing drafts, or opening another tab must not reset the allowance in the same browser.
+
+## 6. Acceptance checks
+
+1. Verify all three buttons fill different editable prompts, make no model request until **Build my app**, and do not change what clicking the showcase cards does.
+2. Submit a novel request from the blank composer. Verify that the plan reflects the actual requirement, the running application is not a prebuilt demo, and its **Preview** and **Code** refer to the same working revision. Switch tabs after making an in-app change; verify its state remains intact.
+3. Ask the Agent to change an existing app's behavior using the prior context. Confirm the updated source and preview behavior, and reopen the project to verify its app data and conversation persist.
+4. Simulate an invalid candidate or failed model call. Verify the timeline records failure without claiming validation, a saved revision, or a tested preview. Confirm the last valid revision still works. Retain V2's authorization and sandbox checks.
+5. In the Draftline demo, generate a résumé from fictional notes, edit it, and click **Download PDF**. Open the downloaded file and verify one page, selectable text, the selected layout, and the latest edits. The free count should move from 10 to 9, with no Stripe request. Confirm there is still no download button on the gallery card. Report observed results and remaining blockers, and stop in Atoms Preview.

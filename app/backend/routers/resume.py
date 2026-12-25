@@ -8,6 +8,10 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from models.resume_drafts import ResumeDrafts
+from models.resume_rate_limits import ResumeRateLimits
+from sqlalchemy import func
+from pydantic import Field
+from uuid import UUID
 from schemas.resume import (
     AnswerRequest,
     BuildResumeRequest,
@@ -100,6 +104,7 @@ async def get_config() -> dict:
     }
 
 
+@router.post('/demo/build')
 @router.post("/build")
 async def build_resume(body: BuildResumeRequest, request: Request, db: AsyncSession = Depends(get_db)):
     notes = body.notes.strip()
@@ -140,6 +145,9 @@ async def build_resume(body: BuildResumeRequest, request: Request, db: AsyncSess
         draft.detected_language = result.get("language", "en")
         draft.available_layouts = json.dumps(resolve_layouts(draft))
     db.add(draft)
+    await db.flush()
+    if request.url.path.endswith('/demo/build'):
+        db.add(ResumeRateLimits(bucket_key=draft.access_token_hash, action='demo-draft'))
     await db.commit()
     await db.refresh(draft)
 
@@ -275,11 +283,70 @@ async def verify_payment(body: VerifyRequest, db: AsyncSession = Depends(get_db)
     return result
 
 
+class DemoAccess(DraftTokenRequest):
+    browser: str = Field(min_length=16, max_length=256)
+
+
+class DemoExport(ExportRequest):
+    browser: str = Field(min_length=16, max_length=256)
+    export_id: UUID
+
+
+@router.post('/demo/session')
+async def demo_session(db: AsyncSession = Depends(get_db)):
+    token = new_access_token()
+    db.add(ResumeRateLimits(bucket_key=hash_token(token), action='demo-browser'))
+    await db.commit()
+    return {'browser': token}
+
+
+async def demo_access(db, body, lock=False):
+    draft = await _for_draft(db, body)
+    if draft.status != 'ready' or not draft.resume_json:
+        raise HTTPException(409, 'Finish generating your résumé first.')
+    key = hash_token(body.browser)
+    query = select(ResumeRateLimits).where(ResumeRateLimits.bucket_key == key,
+                                           ResumeRateLimits.action == 'demo-browser')
+    session = await db.scalar(query.with_for_update() if lock else query)
+    marker = await db.scalar(select(ResumeRateLimits.id).where(
+        ResumeRateLimits.bucket_key == draft.access_token_hash, ResumeRateLimits.action == 'demo-draft'))
+    if not session or not marker:
+        raise HTTPException(403, 'Demo authorization unavailable. Generate a new résumé in the demo.')
+    used = await db.scalar(select(func.count(ResumeRateLimits.id)).where(
+        ResumeRateLimits.bucket_key == key, ResumeRateLimits.action.like('demo-pdf:%')))
+    return draft, key, max(0, 10 - used)
+
+
+@router.post('/demo/allowance')
+async def demo_allowance(body: DemoAccess, db: AsyncSession = Depends(get_db)):
+    _, _, remaining = await demo_access(db, body)
+    return {'remaining': remaining}
+
+
+@router.post('/demo/export')
+async def demo_export(body: DemoExport, db: AsyncSession = Depends(get_db)):
+    draft, key, remaining = await demo_access(db, body, lock=True)
+    action = 'demo-pdf:' + str(body.export_id)
+    if not remaining:
+        raise HTTPException(429, 'All 10 free downloads have been used in this browser.')
+    if await db.scalar(select(ResumeRateLimits.id).where(ResumeRateLimits.bucket_key == key, ResumeRateLimits.action == action)):
+        raise HTTPException(409, 'This export was already completed.')
+    response = _pdf_response(draft, body)
+    db.add(ResumeRateLimits(bucket_key=key, action=action))
+    await db.commit()
+    response.headers['X-Free-Remaining'] = str(remaining - 1)
+    return response
+
+
 @router.post("/export")
 async def export_pdf(body: ExportRequest, db: AsyncSession = Depends(get_db)):
     draft = await _for_draft(db, body)
     if not draft.paid:
         raise HTTPException(status_code=402, detail="Payment is required to download the PDF")
+    return _pdf_response(draft, body)
+
+
+def _pdf_response(draft: ResumeDrafts, body: ExportRequest):
     layouts = resolve_layouts(draft)
     if body.layout not in layouts:
         raise HTTPException(status_code=422, detail="This layout is not available for this draft")
@@ -300,7 +367,7 @@ async def export_pdf(body: ExportRequest, db: AsyncSession = Depends(get_db)):
 
     name = (resume.get("name") or "resume").strip()
     safe_name = "".join(ch for ch in name if ch.isalnum() or ch in (" ", "-", "_")).strip().replace(" ", "-") or "resume"
-    filename = f"{safe_name}-resume-{body.layout}.pdf"
+    filename = f"{safe_name.encode('ascii', 'ignore').decode() or 'draft'}-resume-{body.layout}.pdf"
     return StreamingResponse(
         iter([pdf_bytes]),
         media_type="application/pdf",

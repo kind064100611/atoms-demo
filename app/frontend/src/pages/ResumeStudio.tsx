@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import SiteHeader from '@/components/resume/SiteHeader';
+import DemoPdf from '@/components/resume/DemoPdf';
 import ResumeSheet from '@/components/resume/ResumeSheet';
 import {
   answerQuestions,
@@ -187,12 +188,15 @@ export default function ResumeStudio() {
     return () => window.clearTimeout(timer);
   }, [verifyNote, draft?.paid, sessionId, runVerify]);
 
+  const saveQueue=useRef<Promise<void>>(Promise.resolve());
   const persist = useCallback(
     async (patch: { resume?: ResumeDoc; contact?: ContactInfo; selected_layout?: Layout | 'all' }) => {
       if (!draftId || !token) return;
       setSaveState('saving');
       try {
-        await saveDraft(draftId, token, patch);
+        const next=saveQueue.current.then(async()=>{await saveDraft(draftId,token,patch)});
+        saveQueue.current=next.catch(()=>undefined);
+        await next;
         setSaveState('saved');
       } catch {
         setSaveState('error');
@@ -537,6 +541,15 @@ export default function ResumeStudio() {
           <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-10">
             {/* Rail */}
             <aside className="lg:sticky lg:top-6 lg:self-start">
+              {demo && draft.status==='ready' && resume && <DemoPdf draftId={draftId} token={token} layouts={layouts} layout={exportLayout} choose={setExportLayout} download={triggerDownload} save={async()=>{
+                if(saveTimer.current)window.clearTimeout(saveTimer.current);
+                const latest=latestRef.current;
+                if(!latest.resume)throw Error('No résumé content to save.');
+                setSaveState('saving');
+                const next=saveQueue.current.then(async()=>{await saveDraft(draftId,token,{resume:latest.resume!,contact:latest.contact})});
+                saveQueue.current=next.catch(()=>undefined);
+                try{await next;setSaveState('saved')}catch{setSaveState('error');throw Error('Could not save your latest changes. No PDF was requested.')}
+              }}/>}
               {!demo && <div className="card-paper p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
