@@ -60,7 +60,8 @@ export default function ResumeStudio() {
   const query = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const draftId = Number(query.get('draft') || 0);
   const sessionId = query.get('session_id') || '';
-  const checkoutFlag = query.get('checkout') || '';
+  const demo = window.location.pathname.startsWith('/demos/');
+  const checkoutFlag = demo ? '' : query.get('checkout') || '';
 
   const [token, setToken] = useState('');
   const [draft, setDraft] = useState<DraftState | null>(null);
@@ -114,7 +115,7 @@ export default function ResumeStudio() {
       setLoadError('No draft was specified. Start by pasting your notes on the home page.');
       return;
     }
-    const storedToken = readActiveDraft(draftId);
+    const storedToken = readActiveDraft(draftId, demo);
     if (!storedToken) {
       setLoading(false);
       setLoadError('This draft is not available in this browser session. Start a new draft from the home page.');
@@ -136,11 +137,11 @@ export default function ResumeStudio() {
     return () => {
       cancelled = true;
     };
-  }, [draftId, applyDraft]);
+  }, [draftId, applyDraft, demo]);
 
   useEffect(() => {
-    fetchConfig().then(setConfig).catch(() => undefined);
-  }, []);
+    if (!demo) fetchConfig().then(setConfig).catch(() => undefined);
+  }, [demo]);
 
   // Verify payment when returning from Stripe checkout.
   const runVerify = useCallback(
@@ -334,8 +335,8 @@ export default function ResumeStudio() {
     setDeleting(true);
     try {
       await deleteDraft(draft.draft_id, token);
-      clearActiveDraft();
-      navigate('/');
+      clearActiveDraft(demo);
+      navigate(demo ? '/demos/resume' : '/');
     } catch (e) {
       setDeleting(false);
       setExportError(errorDetail(e, 'We could not delete this draft. Please try again.'));
@@ -384,7 +385,7 @@ export default function ResumeStudio() {
             <p className="mt-3 text-[15px] leading-[1.6] text-[#66707d]">
               {loadError || 'We could not find this draft.'}
             </p>
-            <Link to="/" className="btn-primary mt-6 inline-flex">
+            <Link to={demo ? '/demos/resume' : '/'} className="btn-primary mt-6 inline-flex">
               Write a new résumé
             </Link>
           </div>
@@ -536,7 +537,7 @@ export default function ResumeStudio() {
           <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-10">
             {/* Rail */}
             <aside className="lg:sticky lg:top-6 lg:self-start">
-              <div className="card-paper p-5">
+              {!demo && <div className="card-paper p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="eyebrow text-[#8a3510]">Export</p>
@@ -650,13 +651,13 @@ export default function ResumeStudio() {
                     </span>
                   </p>
                 )}
-              </div>
+              </div>}
 
               {/* Contact */}
               <div className="card-paper mt-5 p-5">
                 <p className="eyebrow text-[#8a3510]">Contact details</p>
                 <p className="mt-1 text-[13px] leading-[1.5] text-[#66707d]">
-                  Optional. Shown on your résumé and PDF only — never sent to the AI.
+                  Optional. Shown on your résumé only — never sent to the AI.
                 </p>
                 <div className="mt-3 grid grid-cols-1 gap-3">
                   {(
@@ -713,7 +714,7 @@ export default function ResumeStudio() {
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
                   <span>
                     One or more layouts run past a single page. Trim a few bullets
-                    {overflowSections.length ? ` in ${overflowSections.join(' or ')}` : ''} so the PDF exports without
+                    {overflowSections.length ? ` in ${overflowSections.join(' or ')}` : ''} so the page fits without
                     clipping.
                   </span>
                 </div>
@@ -772,7 +773,7 @@ export default function ResumeStudio() {
       </div>
 
       {/* Mobile sticky action bar */}
-      {!isQuestions && (
+      {!demo && !isQuestions && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 px-5 py-3 backdrop-blur-sm lg:hidden">
           <button
             type="button"

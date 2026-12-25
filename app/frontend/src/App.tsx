@@ -4,6 +4,10 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
 import Index from './pages/Index';
+import BuilderHome from './pages/BuilderHome';
+import Demo from './pages/Demo';
+import Workspace from './pages/Workspace';
+import ResumeDemoEditor from './pages/ResumeStudio';
 import AuthCallback from './pages/AuthCallback';
 
 // MODULE_IMPORTS_START
@@ -31,7 +35,13 @@ const TelemetryNavigation = () => {
 const AppRoutes = () => (
   <Suspense fallback={<div role="status" className="p-6 text-center">Loading...</div>}>
     <Routes>
-      <Route path="/" element={<Index />} />
+      <Route path="/" element={<BuilderHome />} />
+      <Route path="/demos/resume" element={<Index />} />
+      <Route path="/demos/resume/edit" element={<ResumeDemoEditor />} />
+      <Route path="/demos/calculator" element={<Demo />} />
+      <Route path="/demos/snake" element={<Demo snake />} />
+      <Route path="/projects" element={<Workspace />} />
+      <Route path="/projects/:projectId/edit" element={<Workspace />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
       {pageRoutes.map(({ path, Page }) => (
         <Route key={path} path={path} element={<Page />} />

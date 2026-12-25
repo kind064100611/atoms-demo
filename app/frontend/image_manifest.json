@@ -10,10 +10,20 @@
       "requested_size": "1536x1024",
       "size": "1536x1024",
       "size_adjustments": []
+    },
+    {
+      "status": "success",
+      "filename": "homepage-reference_2.png",
+      "url": "https://mgx-backend-cdn.metadl.com/generate/images/1701115/2026-12-24/47t65iyaanwq/homepage-reference_2.png",
+      "path": "https://mgx-backend-cdn.metadl.com/generate/images/1701115/2026-12-24/47t65iyaanwq/homepage-reference_2.png",
+      "absolute_path": "https://mgx-backend-cdn.metadl.com/generate/images/1701115/2026-12-24/47t65iyaanwq/homepage-reference_2.png",
+      "requested_size": "1536x1024",
+      "size": "1536x1024",
+      "size_adjustments": []
     }
   ],
-  "success_count": 1,
+  "success_count": 2,
   "failed_count": 0,
   "running_count": 0,
-  "message": "Generated 1/1 images total"
+  "message": "Generated 2/2 images total"
 }

@@ -143,7 +143,7 @@ export default function Index() {
       if (draft.access_token) {
         saveActiveDraft(draft.draft_id, draft.access_token);
       }
-      navigate(`/resume?draft=${draft.draft_id}`);
+      navigate(`/demos/resume/edit?draft=${draft.draft_id}`);
     } catch (e) {
       setError(errorDetail(e, 'We could not reach the résumé assistant. Your notes are safe — please try again.'));
       setLoading(false);
@@ -211,7 +211,7 @@ export default function Index() {
                     </li>
                     <li className="flex gap-3">
                       <span className="font-display shrink-0 text-[15px] font-semibold text-[#ffab7c]">03</span>
-                      Edit the text directly on the page. When it reads right, download a one-page PDF.
+                      Edit the text directly on the page and compare layouts.
                     </li>
                   </ol>
                 </div>
@@ -312,9 +312,7 @@ export default function Index() {
               )}
 
               <p id="notes-help" className="mt-3 text-[13.5px] leading-[1.5] text-[#a7b0c4]">
-                <strong className="font-semibold text-[#e3e7f0]">Preview and editing are free.</strong> PDF export
-                is paid. Relevant notes are processed by AI to draft your résumé — keep both automatically on this
-                device only. Press{' '}
+                Relevant notes are processed by AI. Reopen your draft in this browser before it expires. Press{' '}
                 <kbd className="rounded border border-white/20 bg-white/5 px-1 text-[12px] text-[#dfe5f2]">Ctrl</kbd>/
                 <kbd className="rounded border border-white/20 bg-white/5 px-1 text-[12px] text-[#dfe5f2]">⌘</kbd> +{' '}
                 <kbd className="rounded border border-white/20 bg-white/5 px-1 text-[12px] text-[#dfe5f2]">Enter</kbd>{' '}

@@ -6,17 +6,21 @@ interface StoredDraft {
   token: string;
 }
 
+const DEMO_KEY = 'draftline:demo-draft';
+export function demoDraftId() {
+  try { return Number(JSON.parse(localStorage.getItem(DEMO_KEY) || '{}').draftId) || null; } catch { return null; }
+}
 export function saveActiveDraft(draftId: number, token: string) {
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ draftId, token } satisfies StoredDraft));
+    localStorage.setItem(DEMO_KEY, JSON.stringify({ draftId, token } satisfies StoredDraft));
   } catch {
     /* storage unavailable */
   }
 }
 
-export function readActiveDraft(draftId: number): string | null {
+export function readActiveDraft(draftId: number, demo = false): string | null {
   try {
-    const raw = localStorage.getItem(DRAFT_KEY);
+    const raw = localStorage.getItem(demo ? DEMO_KEY : DRAFT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredDraft;
     if (parsed.draftId !== draftId || typeof parsed.token !== 'string') return null;
@@ -26,9 +30,9 @@ export function readActiveDraft(draftId: number): string | null {
   }
 }
 
-export function clearActiveDraft() {
+export function clearActiveDraft(demo = false) {
   try {
-    localStorage.removeItem(DRAFT_KEY);
+    localStorage.removeItem(demo ? DEMO_KEY : DRAFT_KEY);
   } catch {
     /* storage unavailable */
   }

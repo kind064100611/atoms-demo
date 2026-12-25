@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; connect-src 'none'"><style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#142544;font:15px/1.5 system-ui;padding:5%}main{max-width:850px;margin:auto}h1{line-height:1.2;font-size:30px}article,form{background:white;border:1px solid #d9e1ec;border-radius:15px;padding:20px;margin:16px 0;overflow-wrap:anywhere}button,input,select{font:inherit;padding:10px 14px;border:1px solid #d6deea;background:white;color:#132b52;border-radius:10px;max-width:100%}label{display:block;margin-bottom:13px}input{display:block;width:100%;margin-top:5px}button{margin:7px 6px 0 0;cursor:pointer}button:first-of-type{color:white;background:#163f78}button:disabled{opacity:.5}strong{display:block;color:#266550}nav{display:flex;gap:8px;align-items:end}#error{color:#a62727;position:sticky;top:0;background:#fff5ef}p{margin:7px 0}#edit:empty{display:none}
+</style></head><body><main><h1></h1><form id="edit"></form><div id="error" role="alert"></div><nav><input type="search" placeholder="Search records" aria-label="Search records"><select aria-label="Filter by state"><option value="">All states</option></select></nav><section></section></main>
+<script nonce="__NONCE__">
+window.addEventListener('message',event=>{
+ if(event.source!==parent || !event.ports[0])return;
+ const port=event.ports[0],spec=event.data.definition;
+ let rows=event.data.records,busy=false;
+ const form=document.querySelector('form'),list=document.querySelector('section'),search=document.querySelector('nav input'),filter=document.querySelector('select'),error=document.querySelector('#error');
+ document.querySelector('h1').textContent=spec.title;
+ function add(container,tag,text=''){
+   const el=document.createElement(tag);el.textContent=text;container.append(el);return el;
+ }
+ function button(container,label,fn){const b=add(container,'button',label);b.type='button';b.onclick=fn;return b}
+ function send(op,row,action,values={}){
+   if(busy)return;busy=true;error.textContent='Saving…';
+   document.querySelectorAll('button').forEach(b=>b.disabled=true);
+   port.postMessage({op,id:row?.id||'',version:row?.version||0,action:action?.key||'',values});
+ }
+ function editor(row,action){
+   form.replaceChildren();const op=action?'action':row?'update':'create';
+   const fields=spec.fields.filter(f=>action?action.inputs.includes(f.key):!spec.actions.some(a=>a.inputs.includes(f.key)));
+   const inputs=new Map();
+   if(row)add(form,'h3',action?.label||'Edit record');
+   for(const f of fields){const input=add(add(form,'label',f.label),'input');input.type=f.kind;input.step='any';input.maxLength=300;input.required=!!action||f.required;input.value=action?'':row?.values[f.key]||'';inputs.set(f.key,input)}
+   add(form,'button',action?.label||(row?'Save changes':spec.add)).type='submit';
+   if(row){button(form,'Cancel',()=>editor());form.scrollIntoView();form.querySelector('input')?.focus()}
+   form.onsubmit=e=>{e.preventDefault();send(op,row,action,Object.fromEntries(Array.from(inputs,([key,input])=>[key,input.value])))};
+ }
+ function render(){
+   list.replaceChildren();
+   for(const row of rows){
+     if((filter.value&&filter.value!==row.state)||!Object.values(row.values).join(' ').toLowerCase().includes(search.value.toLowerCase()))continue;
+     const card=add(list,'article');add(card,'strong',row.state);
+     for(const f of spec.fields)if(row.values[f.key])add(card,'p',f.label+': '+row.values[f.key]);
+     for(const action of spec.actions)if(action.source===row.state)button(card,action.label,()=>action.inputs.length?editor(row,action):send('action',row,action));
+     button(card,'Edit',()=>editor(row));button(card,'Delete',()=>{card.replaceChildren();add(card,'p','Delete this record?');button(card,'Delete record',()=>send('delete',row));button(card,'Cancel',render)});
+   }
+   if(!list.children.length)add(list,'p',rows.length?'No matching records.':'No records yet.');
+ }
+ for(const state of new Set([spec.initial,...spec.actions.map(a=>a.target)]))add(filter,'option',state);
+ search.oninput=filter.onchange=render;
+ port.onmessage=({data})=>{busy=false;error.textContent=data.error||'';document.querySelectorAll('button').forEach(b=>b.disabled=false);if(data.rows){rows=data.rows;editor();render()}};
+ editor();render();
+},{once:true});
+</script></body></html>

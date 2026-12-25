@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { demoDraftId } from '@/lib/resume/store';
 import { cn } from '@/lib/utils';
 
 interface SiteHeaderProps {
@@ -7,6 +8,11 @@ interface SiteHeaderProps {
 
 export default function SiteHeader({ variant = 'home' }: SiteHeaderProps) {
   const dark = variant === 'home';
+  const demo = useLocation().pathname.startsWith('/demos/');
+  if (demo) return <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-6 py-5">
+    {window.name !== 'resume-showcase' ? <Link to="/">← Draftline home</Link> : <strong>Draftline</strong>}
+    {dark ? demoDraftId() && <Link to={`/demos/resume/edit?draft=${demoDraftId()}`}>Reopen draft →</Link> : <Link to="/demos/resume">New résumé</Link>}
+  </header>;
   return (
     <header
       className={cn(

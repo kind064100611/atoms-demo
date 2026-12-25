@@ -25,6 +25,9 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 5 | Lint/type-check/build validation | Alex | done | 3,4 |
 | 6 | Preview + UI verification (homepage render grade 5) | Alex | done | 5 |
 | 7 | Live Stripe test checkout | Alex | blocked | runtime STRIPE_SECRET_KEY is empty |
+| 8 | V1 builder, projects, validated revisions via deepseek-v4-pro, sandbox and demos | Alex | done | Preview only; server-local storage |
+| 9 | V1 local correctness, build and rendering checks | Alex | done | Local reading fixture and homepage passed |
+| 10 | Authenticated acceptance and environment evidence | Alex | blocked | Single database, no verified disposable environment |
 
 ## Progress Log
 

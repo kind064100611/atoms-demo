@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, ArrowUpRight, Folder, Sparkles, ListChecks, Wallet, BookOpen, ExternalLink, Maximize, Minimize, X, Pause, Play } from 'lucide-react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useAuth } from '@/contexts/AuthContext';
+import { api, type Project } from './builderApi';
+import { errorDetail } from '@/lib/resume/api';
+import './builder.css';
+
+const demos = [
+  ['calculator','Calculator','Utility','Use the keypad or keyboard to calculate and revisit your recent results.','Build a calculation journal for saving expressions, results and notes, with search.'],
+  ['resume','Draftline Résumé Builder','Productivity','Try fictional notes, choose a layout and edit a résumé right on the page.','Build a résumé organizer with job titles, dates and achievement bullets. Let me mark entries as ready.'],
+  ['snake','Snake','Game','Steer with the arrow keys or touch controls. Eat the fruit and beat your best score.','Build a Snake scoreboard with player name, score, date and a filter for verified runs.'],
+];
+const suggestions = [
+  [ListChecks,'Task tracker','Build a task tracker with due dates, priorities and a complete action.'],
+  [Wallet,'Expense tracker','Track expenses by amount, category and date, with a reimbursement action.'],
+  [BookOpen,'Reading list','Build a reading list with author, title, start reading and finish actions.'],
+] as const;
+
+export function Brand(){return <Link className="brand" to="/"><svg width="34" height="34" viewBox="0 0 36 36" fill="currentColor"><path d="M3 26 22 3l-6 22zM24 4l8 21H19zM2 28h32l-6 5H8z"/></svg>Draftline</Link>}
+
+function Showcase({index, close}:{index:number;close:()=>void}){
+  const [slug,title,category,description,prompt]=demos[index];
+  const [full,setFull]=useState(false);
+  const route='/demos/'+slug;
+  const navigate=useNavigate();
+  return <Dialog.Root open onOpenChange={open=>{if(!open)close()}}><Dialog.Portal>
+    <Dialog.Overlay className="veil"/><Dialog.Content className={'showcase '+(full?'expanded':'')} onCloseAutoFocus={e=>e.preventDefault()}>
+      <button className="dismiss" aria-label="Close" onClick={close}><X/></button>
+      <iframe name={`${slug}-showcase`} title={title} src={route+'?showcase=1'} onLoad={e=>{
+        const win=e.currentTarget.contentWindow;
+        win?.addEventListener('keydown',event=>{if(event.key==='Escape')close()});
+      }}/>
+      <aside><span className="badge">{category}</span><Dialog.Title>{title}</Dialog.Title><Dialog.Description>{description}</Dialog.Description>
+        <footer><div className="flex gap-2"><a href={route} target="_blank" rel="noopener noreferrer">Open in new tab <ExternalLink size={16}/></a><button aria-label="Fullscreen preview" title="Fullscreen preview" onClick={()=>setFull(true)}><Maximize size={18}/></button></div>
+        <button className="primary" onClick={()=>navigate('/projects/new/edit',{state:{prompt}})}>Build a similar app <ArrowRight size={18}/></button></footer>
+      </aside>{full&&<button className="dismiss minimize" aria-label="Exit fullscreen preview" onClick={()=>setFull(false)}><Minimize size={18}/></button>}
+    </Dialog.Content></Dialog.Portal></Dialog.Root>;
+}
+
+function Gallery(){
+  const wrap=useRef<HTMLElement>(null), rail=useRef<HTMLDivElement>(null);
+  const [active,setActive]=useState<number|null>(null);
+  const position=useRef(0);
+  useEffect(()=>{
+    const el=wrap.current!, row=rail.current!;
+    const media=matchMedia('(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)');
+    let frame=0;
+    function draw(){
+      frame=0;
+      if(active!==null)return;
+      const distance=Math.max(240,innerHeight*.4);
+      const top=el.getBoundingClientRect().top;
+      const t=top>0?Math.min(1,top/Math.min(420,innerHeight*.52)):Math.min(2,-top/distance);
+      el.style.paddingBottom=media.matches?`${2*distance}px`:'';
+      const width=(row.children[0] as HTMLElement).offsetWidth+28;
+      row.style.transform=media.matches?`translateX(${(1-t)*width}px)`:'';
+      Array.from(row.children).forEach((item,i)=>{
+        const offset=Math.max(-1,Math.min(1,i-t));
+        (item as HTMLElement).style.transform=media.matches?`translateY(${Math.abs(offset)*22}px) scale(${1-.09*Math.abs(offset)}) rotate(${offset*4}deg)`:'';
+      });
+    }
+    const update=()=>{if(!frame)frame=requestAnimationFrame(draw)};
+    draw();window.addEventListener('scroll',update);window.addEventListener('resize',update);media.addEventListener('change',update);
+    return ()=>{cancelAnimationFrame(frame);window.removeEventListener('scroll',update);window.removeEventListener('resize',update);media.removeEventListener('change',update)};
+  },[active]);
+  function close(){
+    const opener=rail.current?.children[active!] as HTMLElement;
+    setActive(null);requestAnimationFrame(()=>{opener?.focus({preventScroll:true});window.scrollTo({top:position.current,behavior:'instant'})});
+  }
+  return <section className="gallery" ref={wrap}><div className="stage"><h2>Prebuilt apps</h2><div className="rail" ref={rail}>{demos.map(([slug,title],i)=><button key={slug} onClick={()=>{position.current=scrollY;setActive(i)}} onFocus={e=>{
+    if(e.currentTarget.matches(':focus-visible')&&getComputedStyle(wrap.current!).paddingBottom!=='0px'&&active===null){
+      const box=e.currentTarget.getBoundingClientRect();if(box.right>innerWidth||box.left<0)window.scrollTo(0,wrap.current!.getBoundingClientRect().top+scrollY+i*Math.max(240,innerHeight*.4));
+    }
+  }}><img src={`/assets/${slug}.webp`} alt=""/><span>{title}<b>Preview <ArrowUpRight size={17}/></b></span></button>)}</div></div>
+    {active!==null&&<Showcase index={active} close={close}/>}
+  </section>;
+}
+
+export default function BuilderHome(){
+  const {user,loading,login}=useAuth();const navigate=useNavigate();
+  const [text,setText]=useState(()=>sessionStorage.getItem('idea')||'');
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[paused,pause]=useState(false);
+  const input=useRef<HTMLTextAreaElement>(null);
+  async function submit(){
+    if(!text.trim()||busy)return;
+    setBusy(true);setError('');sessionStorage.setItem('idea',text);
+    try{
+      if(!user){sessionStorage.setItem('builder-return','build');await login();return}
+      const project=await api<Project>('',{text});sessionStorage.removeItem('idea');
+      navigate(`/projects/${project.id}/edit`,{state:{generate:true}});
+    }catch(e){sessionStorage.removeItem('builder-return');setError(errorDetail(e,'Could not start your project. Please retry.'))}finally{setBusy(false)}
+  }
+  useEffect(()=>{
+    document.title='Draftline — Build an app';
+    if(!user||loading)return;
+    const action=sessionStorage.getItem('builder-return');sessionStorage.removeItem('builder-return');
+    if(action==='build')void submit();else if(action?.startsWith('/projects'))navigate(action,{replace:true});
+  },[user,loading]);
+  return <main className="builder"><div className="sky" data-paused={paused}><div className="harbor-pan"/></div>
+    <nav className="topbar"><Brand/><Link to="/projects"><Folder size={19}/> My projects</Link></nav>
+    <div className="intro"><h1>What will you build?</h1><p>Describe your idea and turn it into a working app with AI.</p>
+      <form onSubmit={e=>{e.preventDefault();void submit()}}><Sparkles size={22}/><textarea ref={input} aria-label="App idea" maxLength={2000} placeholder="Describe the app you want to build..." value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void submit()}}}/>
+        <button disabled={busy||loading} className="primary">{busy?'Starting…':'Build my app'} <ArrowRight size={19}/></button></form>
+      {error&&<div className="issue" role="alert">{error}</div>}
+      <div className="suggestions">{suggestions.map(([Icon,label,prompt])=><button key={label} onClick={()=>{setText(prompt);input.current?.focus()}}><Icon size={17}/>{label}</button>)}</div>
+      <button className="motion" aria-label={paused?'Resume harbor motion':'Pause harbor motion'} onClick={()=>pause(!paused)}>{paused?<Play size={15}/>:<Pause size={15}/>}</button>
+    </div><Gallery/>
+  </main>;
+}
