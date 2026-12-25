@@ -1,5 +1,7 @@
 # Draftline — sandbox and acceptance evidence
 
+> 更新：经授权新增 builder_projects 与 builder_records 两张共享库业务表，已核对 schema。新版本不再使用服务器本地文件；旧记录未迁移。下文为此前版本的历史测试结果，不证明新版本线上读写或环境隔离。未向共享库写入测试记录，未发布。
+
 Revision for all checks: V1 working tree on 1f66886, frontend build index-BvwCeejw, 2026-12-24. **Release blocked.** No Publish, live configuration changes, shared schema migration, account creation, shared fixtures, or payment activation. For every unrun scenario, API status and before/after values are unavailable, not evidence of rejection. No tokens, personal data or real drafts are included.
 
 ## Local functional evidence (not authentication or runtime AI)

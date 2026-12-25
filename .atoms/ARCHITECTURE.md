@@ -6,7 +6,7 @@ last_updated: 2026-12-24T00:40:00Z
 
 ## System Overview
 
-V1: Authenticated FastAPI builder uses a dedicated Preview-only SQLite file outside the web root (not durable across host replacement). Projects hold versioned definitions and conversation; owner + project scoped records hold values, version and state. Validate model JSON via builder_rules and interpret in a sandboxed frame via a bound MessageChannel. Never send app records to the model. Public demos are separate from projects. Compile, test rules locally, check rendering; gated environment and account checks documented separately.
+V1：项目和数据通过 db_manager.session 使用已授权的 builder_projects、builder_records，按用户和项目过滤，写入时锁定项目行。模型请求在事务外执行。工具与小游戏均用严格定义和固定沙箱渲染器，游戏最高分按项目保存。
 
 Draftline is an anonymous, account-free AI résumé builder on Atoms Cloud (FuncSea). A visitor pastes rough notes, optionally picks one of three layouts (Classic, Modern, Editorial), answers up to three follow-up questions if the notes are thin, edits the live preview inline, pays once for the draft, and downloads a one-page PDF.
 

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import source from './tool.html?raw';
+import arcade from './arcade.html?raw';
 import { api, type Project } from './builderApi';
 import { errorDetail } from '@/lib/resume/api';
 
 const operation=z.object({op:z.enum(['create','update','delete','action']),id:z.string().max(36),version:z.number().int().nonnegative(),action:z.string().max(32),values:z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),z.string().max(300))}).strict();
 export default function ToolFrame({project}:{project:Project}){
-  const [html]=useState(()=>source.replace(/__NONCE__/g,crypto.randomUUID().replace(/-/g,'')));
+  const renderer=project.definition?.kind==='game'?arcade:source;
+  const [html]=useState(()=>renderer.replace(/__NONCE__/g,crypto.randomUUID().replace(/-/g,'')));
   const connection=useRef<MessagePort>();
   useEffect(()=>()=>connection.current?.close(),[]);
   function bind(target:Window){

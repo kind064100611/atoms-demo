@@ -21,7 +21,7 @@ Draftline — an account-free AI résumé builder: paste notes, optionally pick 
 
 ## Constraints
 
-- V1: Preview only; no live schema changes, credentials, publication or payment activation. Use separate server-local Preview storage until environment boundaries are confirmed.
+- 用户授权共享库仅新增 builder_projects、builder_records 两表。不写线上测试数据、不迁移旧本地文件、不发布，不修改凭据或支付。
 
 - Test payments only; no public publish, no live merchant, no subscriptions.
 - Do not put résumé content, contact info, or payment secrets in URLs, analytics, or logs.

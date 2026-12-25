@@ -1,0 +1,43 @@
+{
+  "title": "builder_records",
+  "type": "object",
+  "properties": {
+    "project_key": {
+      "type": "string",
+      "index": true
+    },
+    "record_key": {
+      "type": "string",
+      "unique": true,
+      "index": false
+    },
+    "body": {
+      "type": "string",
+      "format": "text"
+    },
+    "id": {
+      "type": "integer"
+    },
+    "user_id": {
+      "type": "string",
+      "description": "System-managed owner user ID"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "project_key",
+    "record_key",
+    "body",
+    "user_id"
+  ],
+  "create_only": true
+}

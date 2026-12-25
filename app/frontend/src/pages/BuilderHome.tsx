@@ -10,7 +10,7 @@ import './builder.css';
 const demos = [
   ['calculator','Calculator','Utility','Use the keypad or keyboard to calculate and revisit your recent results.','Build a calculation journal for saving expressions, results and notes, with search.'],
   ['resume','Draftline Résumé Builder','Productivity','Try fictional notes, choose a layout and edit a résumé right on the page.','Build a résumé organizer with job titles, dates and achievement bullets. Let me mark entries as ready.'],
-  ['snake','Snake','Game','Steer with the arrow keys or touch controls. Eat the fruit and beat your best score.','Build a Snake scoreboard with player name, score, date and a filter for verified runs.'],
+  ['snake','Snake','Game','Steer with the arrow keys or touch controls. Eat the fruit and beat your best score.','制作一款可玩的贪吃蛇小游戏，深蓝背景、绿色蛇身、金色星星食物，支持键盘和触屏，吃到 20 颗星星获胜。'],
 ];
 const suggestions = [
   [ListChecks,'Task tracker','Build a task tracker with due dates, priorities and a complete action.'],

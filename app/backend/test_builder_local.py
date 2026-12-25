@@ -1,13 +1,26 @@
 """Local business rules, no live accounts or shared database."""
 import asyncio
-import tempfile
-from pathlib import Path
+from contextlib import AsyncExitStack, asynccontextmanager
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 from routers import builder as b
+
+
+@asynccontextmanager
+async def local_db():
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    try:
+        async with engine.begin() as connection:
+            for model in (b.Project, b.Record):
+                await connection.run_sync(model.__table__.create)
+        with patch.object(b, 'db_manager', SimpleNamespace(session=async_sessionmaker(engine, expire_on_commit=False))):
+            yield
+    finally:
+        await engine.dispose()
 
 
 async def check():
@@ -19,7 +32,8 @@ async def check():
         fields=[*spec.fields, dict(key='note', label='Note')],
         actions=[*spec.actions, dict(key='reread', label='Read again', source='Read', target='Unread', inputs=['note'])]))
     assert updated.compatible(spec) and not spec.compatible(updated)
-    with tempfile.TemporaryDirectory() as folder, patch.object(b, 'ROOT', Path(folder)), patch.object(b, 'generate', side_effect=[spec, updated]):
+    async with local_db(), AsyncExitStack() as stack:
+        stack.enter_context(patch.object(b, 'generate', side_effect=[spec, updated]))
         pid = (await b.create(b.Idea(text='Books'), owner))['id']
         await b.revise(pid, b.Change(text='Reading', revision=0), owner)
         row, = await b.mutate(pid, b.Operation(op='create', revision=1, values={'book':'Fiction A'}), owner)
