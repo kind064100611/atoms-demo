@@ -54,6 +54,9 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 30 | 后端任务级沙箱 V1 能力核对与阻塞报告 | Alex | done | 已核对现有路由、官方随附文档、FuncSea 状态和能力清单 |
 | 31 | 任务级沙箱迁移与远端验收 | Alex | blocked | 缺少部署后端可调用且可验证的独立 runner；按指令不改运行路径、不发布 |
 
+| 32 | Dedicated sandbox per generated app: capability and flow review | Alex | done | New per-app report supersedes per-run scope |
+| 33 | Provisioning, deployment and A/B acceptance | Alex | blocked | No authorized dedicated runtime lifecycle API verified; awaiting owner decision |
+
 ## Progress Log
 
 - V6 example round: "Try an example" now loads one of 10 complete fictional sample notes (new `lib/resume/examples.ts` catalog) into the main textarea; per-session shuffled queue in sessionStorage (IDs + position only) shows all 10 once, reshuffles without repeating the previous last ID; replacing personal/edited text asks for confirmation (cancel keeps notes and does not consume an example); loads only fill the textarea (no AI, checkout, layout change or draft change) and announce the loaded example to assistive tech. Verified in Preview: 10 unique loads + 11th differs, queue persists across reload, cancel/confirm paths; AI generation from the student and two professional examples produced complete single-page drafts. Type-check, lint, build passed. Not published.
