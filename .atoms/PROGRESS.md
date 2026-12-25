@@ -48,6 +48,9 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 26 | V5 per-card free exports, pinned shared-source ZIPs and private project bridge | Alex | done | Trusted sources only; generated code remains in VM |
 | 27 | V5 ZIP, scoped draft, PDF, build and UI checks | Alex | done | Four isolated imports, 24 PDFs, scoped reopen, synthetic owner denial, three simulated DOM mounts, runtime, build and homepage passed. Real signed-in and touch browser flows unverified. Preview only. |
 
+| 28 | V6 Code-only nested file navigator, viewer and workspace state | Alex | done | Real revision paths only |
+| 29 | V6 deep fixture and starter checks, build and visual review | Alex | done | Simulated DOM nested fixture and all 3 flat ZIPs passed, build passed. Preview showed homepage only; signed-in inspection unavailable. No publish. |
+
 ## Progress Log
 
 - V6 example round: "Try an example" now loads one of 10 complete fictional sample notes (new `lib/resume/examples.ts` catalog) into the main textarea; per-session shuffled queue in sessionStorage (IDs + position only) shows all 10 once, reshuffles without repeating the previous last ID; replacing personal/edited text asks for confirmation (cancel keeps notes and does not consume an example); loads only fill the textarea (no AI, checkout, layout change or draft change) and announce the loaded example to assistive tech. Verified in Preview: 10 unique loads + 11th differs, queue persists across reload, cancel/confirm paths; AI generation from the student and two professional examples produced complete single-page drafts. Type-check, lint, build passed. Not published.
