@@ -4,7 +4,7 @@ import { ArrowRight, Folder } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Brand } from './BuilderHome';
 import ToolFrame from './ToolFrame';
-import { api, type Project } from './builderApi';
+import { api, submittedProject, takeSubmission, type Project } from './builderApi';
 import { errorDetail } from '@/lib/resume/api';
 import './workspace.css';
 
@@ -37,12 +37,18 @@ function Editor({id}:{id:string}){
   const [text,setText]=useState<string>(()=>isNew?location.state?.prompt||sessionStorage.getItem('similar')||'':'');
   const [busy,setBusy]=useState(false),[error,fail]=useState('');
   async function send(p:Project|undefined,request:string){
-    if(!request.trim())return;
+    if(!request.trim() || busy)return;
+    if (/^(?:切换到编辑模式|进入编辑模式|编辑模式|edit mode|switch to edit mode)[。.!！]?$/i.test(request.trim())) {
+      fail('');
+      setText('');
+      document.querySelector<HTMLTextAreaElement>('.agent textarea')?.focus();
+      return;
+    }
     setBusy(true);fail('');
     try{
       if(!p){
         const created=await api<Project>('',{text:request});sessionStorage.removeItem('similar');
-        navigate(`/projects/${created.id}/edit`,{replace:true,state:{generate:true}});return;
+        navigate(submittedProject(created.id),{replace:true});return;
       }
       const updated=await api<Project>(`/${id}/generate`,{text:request,revision:p.revision});
       setProject(updated);setText('');
@@ -54,7 +60,10 @@ function Editor({id}:{id:string}){
     api<Project>('/'+id).then(p=>{
       if(!live)return;
       setProject(p);
-      if(!p.revision){setText(p.idea);if(location.state?.generate){window.history.replaceState({...history.state,usr:null},'');void send(p,p.idea)}}
+      if (!p.revision) {
+        setText(p.idea);
+        if (takeSubmission(p.id)) void send(p, p.idea);
+      }
     }).catch(e=>{if(live)fail(errorDetail(e,'Could not open project.'))});
     return ()=>{live=false};
   },[id]);
@@ -65,7 +74,11 @@ function Editor({id}:{id:string}){
       {isNew&&<p>Start with this suggestion or write your own. No demo data has been copied.</p>}
       {busy&&<p role="status">Building and validating your tool…</p>}
     </div>
-    {error&&<div className="issue" role="alert">{error} <button className="underline" onClick={()=>!project&&!isNew?window.location.reload():void send(project,text)}>Retry</button></div>}
+    {error&&<div className="issue" role="alert">{error} <button className="underline" disabled={busy} onClick={()=>{
+      if(!project&&!isNew){window.location.reload();return}
+      fail('');
+      document.querySelector<HTMLTextAreaElement>('.agent textarea')?.focus();
+    }}>{!project&&!isNew?'重新加载':'修改描述'}</button></div>}
     <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder="Describe a change…" maxLength={2000} value={text} disabled={busy} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={busy||!text.trim()||(!project&&!isNew)}>{project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>
   </section><section className="canvas"><h2>Preview <span className="badge" role="status">{status}</span></h2>{project?.definition?<ToolFrame key={project.revision} project={project}/>:<p>{busy?'Waiting for the model…':'Your interactive app will appear here.'}</p>}</section></div>;
 }

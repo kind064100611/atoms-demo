@@ -28,6 +28,8 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 8 | V1 builder, projects, validated revisions via deepseek-v4-pro, sandbox and demos | Alex | done | Preview only; server-local storage |
 | 9 | V1 local correctness, build and rendering checks | Alex | done | Local reading fixture and homepage passed |
 | 10 | Authenticated acceptance and environment evidence | Alex | blocked | Single database, no verified disposable environment |
+| 11 | 区分编辑模式、生成请求与模型拒绝原因 | Alex | done | 保留已有版本与数据 |
+| 12 | 编辑模式回归、构建和页面检查 | Alex | done | 一次性提交、拒绝提示、数据回归、构建及首页通过；登录后流程未实测 |
 
 ## Progress Log
 

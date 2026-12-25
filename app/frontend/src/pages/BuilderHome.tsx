@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Folder, Sparkles, ListChecks, Wallet, BookOpen, ExternalLink, Maximize, Minimize, X, Pause, Play } from 'lucide-react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useAuth } from '@/contexts/AuthContext';
-import { api, type Project } from './builderApi';
+import { api, submittedProject, type Project } from './builderApi';
 import { errorDetail } from '@/lib/resume/api';
 import './builder.css';
 
@@ -89,7 +89,7 @@ export default function BuilderHome(){
     try{
       if(!user){sessionStorage.setItem('builder-return','build');await login();return}
       const project=await api<Project>('',{text});sessionStorage.removeItem('idea');
-      navigate(`/projects/${project.id}/edit`,{state:{generate:true}});
+      navigate(submittedProject(project.id));
     }catch(e){sessionStorage.removeItem('builder-return');setError(errorDetail(e,'Could not start your project. Please retry.'))}finally{setBusy(false)}
   }
   useEffect(()=>{
