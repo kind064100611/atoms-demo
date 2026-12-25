@@ -19,6 +19,9 @@ from models.auth import User
 from models.builder_projects import BuilderProjects as Project
 from models.builder_records import BuilderRecords as Record
 from services.builder_ai import generate, plan
+from services.starter_archive import extract, TITLES
+from routers import resume as resumes
+from pydantic import ValidationError
 from time import time
 from services.builder_rules import Operation, Strict
 
@@ -108,6 +111,11 @@ def view(p):
     p.pop('staged', None)
     versions = p.pop('versions')
     latest = versions[-1] if versions else {}
+    private = p.pop('private_draft', None)
+    if p.get('starter') and p['revision'] == 1:
+        return dict(**p, files=latest['files'], execution='pinned', draft=private['draft_id'] if private else None)
+    p.pop('starter', None)
+    p.pop('values', None)
     return dict(**p, files=latest.get('files'), execution='isolated-vm')
 
 
@@ -124,6 +132,84 @@ async def create(body: Idea, user: Owner):
     async with store(True) as db:
         db.add(Project(user_id=user.id, project_key=p['id'], title=p['title'], body=json.dumps(p)))
     return view(p)
+
+
+@router.post('/starters/{sid}')
+async def import_starter(sid: str, user: Owner):
+    files = extract(sid)
+    title = TITLES[sid]
+    pid = str(uuid4())
+    project_data = dict(id=pid, title=title, idea=title, starter=sid, revision=1, messages=[],
+                        versions=[dict(title=title, files=files)], values={})
+    async with store(True) as db:
+        db.add(Project(user_id=user.id, project_key=pid, title=title, body=json.dumps(project_data)))
+    return {'id':pid}
+
+
+class StarterState(Strict):
+    value: str = Field(max_length=8000)
+
+
+@router.post('/{pid}/state')
+async def starter_state(pid: str, body: StarterState, user: Owner):
+    async with store(True) as db:
+        row, p = await load(db, user.id, pid, 1, lock=True)
+        if p.get('starter') == 'snake' and body.value.isdecimal() and len(body.value) <= 3:
+            p['values']['demo:best'] = str(max(int(body.value), int(p['values'].get('demo:best', 0))))
+        elif p.get('starter') == 'calculator':
+            try:
+                history = json.loads(body.value)
+            except ValueError:
+                history = None
+            if not isinstance(history, list) or len(history)>60 or not all(isinstance(v,str) for v in history):
+                raise HTTPException(422,'Invalid calculation history.')
+            p['values']['demo:math'] = body.value
+        else:
+            raise HTTPException(409,'Unavailable starter operation.')
+        row.body = json.dumps(p)
+    return {'saved':True}
+
+
+@router.post('/{pid}/resume/{action}')
+async def project_resume(pid: str, action: str, payload: dict, request: Request, user: Owner):
+    async with store() as db:
+        _, p = await load(db, user.id, pid, 1)
+        if p.get('starter') != 'draftline-resume':
+            raise HTTPException(403, 'This project does not have a résumé service.')
+        binding = p.get('private_draft')
+    try:
+        if action == 'build':
+            body = resumes.BuildResumeRequest.model_validate(payload)
+            async with store() as db:
+                result = await resumes.build_content(body, request, db, demo=True)
+            token = result.pop('access_token')
+            async with store(True) as db:
+                row, current = await load(db, user.id, pid, 1, lock=True)
+                current['private_draft'] = dict(draft_id=result['draft_id'], access_token=token)
+                row.body = json.dumps(current)
+            return result
+        if not binding or payload.get('draft_id') != binding['draft_id']:
+            raise HTTPException(404, 'No matching draft in this project.')
+        handlers = {'answer': (resumes.AnswerRequest, resumes.answer_questions),
+                    'load': (resumes.DraftTokenRequest, resumes.get_draft),
+                    'save': (resumes.UpdateDraftRequest, resumes.update_draft),
+                    'delete': (resumes.DraftTokenRequest, resumes.delete_draft),
+                    'export': (resumes.ExportRequest, resumes.demo_export)}
+        if action not in handlers:
+            raise HTTPException(404, 'Unknown résumé action.')
+        schema, handler = handlers[action]
+        body = schema.model_validate({**payload, **binding})
+        async with store() as db:
+            result = await handler(body, db)
+        if action == 'delete':
+            async with store(True) as db:
+                row, current = await load(db, user.id, pid, 1, lock=True)
+                if current.get('private_draft') == binding:
+                    current.pop('private_draft')
+                    row.body = json.dumps(current)
+        return result
+    except ValidationError:
+        raise HTTPException(422, 'Check your résumé fields and selected layout.') from None
 
 
 @router.get('/{pid}')
@@ -146,6 +232,8 @@ def context_for(p, text):
               for turn in history[-8:]]
     context = dict(idea=p['idea'], request=text, requirements=p.get('requirements', [])[-12:],
                    recent=recent, revision=p['revision'], current=p['versions'][-1] if p['versions'] else None)
+    if p.get('starter') and p['revision'] == 1:
+        context['current'] = {'title':p['title'], 'files':{k:v for k,v in context['current']['files'].items() if k in ('Demo.tsx','Index.tsx','ResumeStudio.tsx')}}
     if history and history[-1].get('state') == 'question':
         prior = history[-1]
         context['clarification'] = dict(original=prior.get('original', prior['request']),
@@ -195,6 +283,8 @@ async def prepare(pid: str, body: Change, user: Owner):
         row.body = json.dumps(p)
     try:
         stage.set('PLAN')
+        if p.get('starter') == 'draftline-resume':
+            return await progress(user.id, pid, job, 'Blocked', state='blocked', plan=dict(outcome='blocked', reason='Generated code cannot inherit this trusted résumé service or its PDF permissions.', alternative='Edit résumé content directly in Preview.'))
         public = await plan(context)
         event, state = {'ready': ('Plan ready', 'planned'), 'clarification': ('Clarification needed', 'question'),
                         'blocked': ('Blocked', 'blocked')}[public['outcome']]

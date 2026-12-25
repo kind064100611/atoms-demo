@@ -14,6 +14,8 @@ Draftline is an anonymous, account-free AI résumé builder on Atoms Cloud (Func
 
 Draft access is scoped to the originating browser session: the backend issues a random access token once at draft creation; only its SHA-256 hash is stored. Every draft/checkout/verify/export call must present the matching token. Draft IDs alone grant nothing.
 
+- V5: Pinned built-in ZIPs unpack in memory into an owner-scoped revision. The client verifies all files before mounting an opaque sandbox with a narrow message channel. Only the pinned résumé starter uses the hosted project draft bridge. Generated code stays in QuickJS. Ready demo cards call unlimited layout-specific exports; no browser quota or payment path.
+
 ## Tech Stack
 
 - Frontend: Vite + React 18 + TypeScript + Tailwind + shadcn/ui; `@metagptx/web-sdk` (`client.apiCall.invoke`) for all backend calls. Fonts: Fraunces + Public Sans (Google Fonts).

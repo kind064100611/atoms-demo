@@ -140,8 +140,8 @@ export default function Index() {
     setError('');
     try {
       const draft = await buildResume(trimmed, selectedLayout);
-      if (draft.access_token) {
-        saveActiveDraft(draft.draft_id, draft.access_token);
+      if (draft.access_token || window.name==='private-resume') {
+        saveActiveDraft(draft.draft_id, draft.access_token || 'project');
       }
       navigate(`/demos/resume/edit?draft=${draft.draft_id}`);
     } catch (e) {

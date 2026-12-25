@@ -61,7 +61,7 @@ export default function ResumeStudio() {
   const query = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const draftId = Number(query.get('draft') || 0);
   const sessionId = query.get('session_id') || '';
-  const demo = window.location.pathname.startsWith('/demos/');
+  const demo = location.pathname.startsWith('/demos/');
   const checkoutFlag = demo ? '' : query.get('checkout') || '';
 
   const [token, setToken] = useState('');
@@ -541,15 +541,6 @@ export default function ResumeStudio() {
           <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-[320px_minmax(0,1fr)] lg:gap-10">
             {/* Rail */}
             <aside className="lg:sticky lg:top-6 lg:self-start">
-              {demo && draft.status==='ready' && resume && <DemoPdf draftId={draftId} token={token} layouts={layouts} layout={exportLayout} choose={setExportLayout} download={triggerDownload} save={async()=>{
-                if(saveTimer.current)window.clearTimeout(saveTimer.current);
-                const latest=latestRef.current;
-                if(!latest.resume)throw Error('No résumé content to save.');
-                setSaveState('saving');
-                const next=saveQueue.current.then(async()=>{await saveDraft(draftId,token,{resume:latest.resume!,contact:latest.contact})});
-                saveQueue.current=next.catch(()=>undefined);
-                try{await next;setSaveState('saved')}catch{setSaveState('error');throw Error('Could not save your latest changes. No PDF was requested.')}
-              }}/>}
               {!demo && <div className="card-paper p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -741,9 +732,9 @@ export default function ResumeStudio() {
                   )}
                 >
                   {layouts.map((layout) => (
-                    <div key={layout}>
-                      {layouts.length > 1 && (
-                        <div className="mb-2 flex items-center justify-between">
+                    <div key={layout} className="resume-card relative min-w-0">
+                      {(demo || layouts.length > 1) && (
+                        <div className={cn('mb-2 flex items-center justify-between',demo && 'min-h-9 pr-32')}>
                           <span className="inline-flex items-center gap-2">
                             <span className="font-display text-[17px] font-semibold text-ink">
                               {LAYOUT_LABELS[layout]}
@@ -757,6 +748,15 @@ export default function ResumeStudio() {
                           {layouts.length === 1 && <span />}
                         </div>
                       )}
+                      {demo && draft.status==='ready' && <DemoPdf draftId={draftId} token={token} layout={layout} download={triggerDownload} save={async()=>{
+                        if(saveTimer.current)window.clearTimeout(saveTimer.current);
+                        const latest=latestRef.current;
+                        if(!latest.resume)throw Error('No résumé content to save.');
+                        setSaveState('saving');
+                        const next=saveQueue.current.then(async()=>{await saveDraft(draftId,token,{resume:latest.resume!,contact:latest.contact})});
+                        saveQueue.current=next.catch(()=>undefined);
+                        try{await next;setSaveState('saved')}catch{setSaveState('error');throw Error('Could not save your latest changes. No PDF was requested.')}
+                      }}/>}
                       <div className="rounded-2xl bg-paper-deep p-3 sm:p-5">
                         <ResumeSheet
                           resume={resume}
@@ -820,7 +820,7 @@ export default function ResumeStudio() {
               Delete this draft?
             </h2>
             <p className="mt-2 text-[14px] leading-[1.55] text-[#66707d]">
-              This removes your notes, edits, and any paid unlock for this draft. It cannot be undone.
+                  {demo ? 'This permanently removes your notes and edits.' : 'This removes your notes, edits, and any paid unlock for this draft. It cannot be undone.'}
             </p>
             <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <button type="button" className="btn-secondary" onClick={() => setDeleteOpen(false)} disabled={deleting}>

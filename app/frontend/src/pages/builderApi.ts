@@ -20,8 +20,11 @@ export interface Turn {
 export interface Project {
   id:string; title:string; idea:string; revision:number;
   messages:Turn[];
-  files:Record<'index.html'|'styles.css'|'app.js',string>|null;
-  execution:'isolated-vm';
+  files:Record<string,string>|null;
+  execution:'isolated-vm'|'pinned';
+  starter?:'calculator'|'snake'|'draftline-resume';
+  values?:Record<string,string>;
+  draft?:number|null;
   records:unknown[];
 }
 export async function api<T>(path:string,data?:Record<string,unknown>):Promise<T>{

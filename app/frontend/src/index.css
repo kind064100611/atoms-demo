@@ -2,6 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+@media (hover:hover) and (pointer:fine) {
+  .resume-card:not(:hover):not(:focus-within) .card-export:not(:disabled) {opacity:0;pointer-events:none}
+}
+@media (any-pointer:coarse) {
+  .resume-card .card-export {opacity:1!important;pointer-events:auto!important;min-height:40px}
+}
+
 @layer base {
   :root {
     --background: 39 44% 96%;

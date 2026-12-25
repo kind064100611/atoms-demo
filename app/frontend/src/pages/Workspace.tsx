@@ -20,7 +20,8 @@ export default function Workspace(){
   }
   return <main className="workspace"><nav className="topbar"><Brand/><Link to="/projects"><Folder size={18}/>My projects</Link>{user&&<button onClick={()=>void logout()}>Sign out</button>}</nav>
     {loading?<p className="p-8">Checking sign-in…</p>:!user?<div className="project-list"><h1>Private workspace</h1><p>Sign in to build and reopen your projects.</p><button className="primary mt-5" onClick={signIn}>Sign in <ArrowRight size={18}/></button><p role="alert">{error}</p></div>:
-    projectId?<Editor key={user.id+projectId} id={projectId}/>:<Projects key={user.id}/>}
+    projectId?.startsWith('import-')?<ImportStarter key={user.id+projectId} sid={projectId.slice(7)}/>:projectId?<Editor key={user.id+projectId} id={projectId}/>:<Projects key={user.id}/>}
+
   </main>;
 }
 function Projects(){
@@ -29,6 +30,20 @@ function Projects(){
   return <section className="project-list"><h1>My projects</h1>
     <Link to="/" className="primary my-6 w-fit">New app <ArrowRight size={18}/></Link>
     {error||(!items?'Loading…':!items.length?'Your first project will appear here.':items.map(p=><Link className="project-row" key={p.id} to={`/projects/${p.id}/edit`}>{p.title}<ArrowRight size={18}/></Link>))}</section>;
+}
+function ImportStarter({sid}:{sid:string}){
+  const navigate=useNavigate();
+  const [error,fail]=useState('');
+  const request=useRef<Promise<{id:string}>>();
+  useEffect(()=>{
+    let active=true;
+    sessionStorage.removeItem('builder-return');
+    request.current??=api<{id:string}>('/starters/'+encodeURIComponent(sid),{});
+    request.current.then(({id})=>{if(active)navigate(`/projects/${id}/edit`,{replace:true})})
+      .catch(e=>{if(active)fail(errorDetail(e,'Could not import this starter.'))});
+    return ()=>{active=false};
+  },[navigate,sid]);
+  return <section className="project-list" role="status">{error?<>{error} <Link to="/" className="underline">Return to demos</Link></>:'Opening your private copy…'}</section>;
 }
 function Timeline({turn,open}:{turn:Turn;open:()=>void}){
   const plan=turn.plan;

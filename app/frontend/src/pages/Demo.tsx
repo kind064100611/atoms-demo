@@ -68,6 +68,6 @@ function Snake(){
     <div className="flex justify-center gap-2">{Object.entries(directions).map(([key,d],i)=><button key={key} aria-label={key} onClick={()=>turn(d)} className="touch-manipulation rounded-xl bg-white px-4 py-2 text-2xl shadow">{'←↑↓→'[i]}</button>)}</div>
   </div>;
 }
-export default function Demo({snake=false}:{snake?:boolean}){
-  return <main className={'demo min-h-dvh p-5 '+(snake?'!bg-emerald-100':'!bg-indigo-100')}>{!new URLSearchParams(location.search).has('showcase')&&<Link to="/" className="mb-5 block">← Draftline home</Link>}{snake?<Snake/>:<Calculator/>}</main>;
+export default function Demo({snake=false,embedded=false}:{snake?:boolean;embedded?:boolean}){
+  return <main className={'demo min-h-dvh p-5 '+(snake?'!bg-emerald-100':'!bg-indigo-100')}>{!embedded&&!new URLSearchParams(location.search).has('showcase')&&<Link to="/" className="mb-5 block">← Draftline home</Link>}{snake?<Snake/>:<Calculator/>}</main>;
 }

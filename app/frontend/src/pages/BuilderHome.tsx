@@ -21,7 +21,7 @@ const suggestions = [
 export function Brand(){return <Link className="brand" to="/"><svg width="34" height="34" viewBox="0 0 36 36" fill="currentColor"><path d="M3 26 22 3l-6 22zM24 4l8 21H19zM2 28h32l-6 5H8z"/></svg>Draftline</Link>}
 
 function Showcase({index, close}:{index:number;close:()=>void}){
-  const [slug,title,category,description,prompt]=demos[index];
+  const [slug,title,category,description]=demos[index];
   const [full,setFull]=useState(false);
   const route='/demos/'+slug;
   const navigate=useNavigate();
@@ -34,7 +34,7 @@ function Showcase({index, close}:{index:number;close:()=>void}){
       }}/>
       <aside><span className="badge">{category}</span><Dialog.Title>{title}</Dialog.Title><Dialog.Description>{description}</Dialog.Description>
         <footer><div className="flex gap-2"><a href={route} target="_blank" rel="noopener noreferrer">Open in new tab <ExternalLink size={16}/></a><button aria-label="Fullscreen preview" title="Fullscreen preview" onClick={()=>setFull(true)}><Maximize size={18}/></button></div>
-        <button className="primary" onClick={()=>navigate('/projects/new/edit',{state:{prompt}})}>Build a similar app <ArrowRight size={18}/></button></footer>
+        <button className="primary" onClick={()=>navigate(`/projects/import-${slug==='resume'?'draftline-resume':slug}/edit`)}>Open in editor <ArrowRight size={18}/></button></footer>
       </aside>{full&&<button className="dismiss minimize" aria-label="Exit fullscreen preview" onClick={()=>setFull(false)}><Minimize size={18}/></button>}
     </Dialog.Content></Dialog.Portal></Dialog.Root>;
 }

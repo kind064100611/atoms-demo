@@ -1,0 +1,43 @@
+{
+  "calculator": {
+    "archive": "f40fbbdb32385bdfaa5fadb470b8c8487005ad5608106ff5bcf31612c5f6de23",
+    "entries": {
+      "app.js": "3ee1f4c0c9053cbf23ef89f9220c658d88d236af0695b9054496efad366513ff",
+      "Demo.tsx": "faa2980b6e4512c5b53b8a6987c6c721c2d82782b0dfbea981055d3ad63f3dda",
+      "index.html": "5e5ab40b0bd24756aec96c4fdd80f91f59aa15145c96ebdd2d57647903d7eb03",
+      "starter.json": "75c75b3c868bcbe2768710ff98f8884f3766c09022fd16b4b56fc03090695c98",
+      "styles.css": "f7a4fa3cac91fdf959b3e5478e8919605196488ae28cec971c89d60538a1cccb"
+    }
+  },
+  "snake": {
+    "archive": "96240f173ff5f69f1c1149f9086a2bcbe016bf7d3984fd095233cd60d4cb49ad",
+    "entries": {
+      "app.js": "5d6fe65f3390442882fdf7224f5db0768ec3f6e394905c3d8b96985a4f80d4eb",
+      "Demo.tsx": "aeed63fb8398b67233a7fe90abf0bd572f0f821a9625460751022c66b840b71e",
+      "index.html": "5e5ab40b0bd24756aec96c4fdd80f91f59aa15145c96ebdd2d57647903d7eb03",
+      "starter.json": "c8f0c82c9bed69f9417218b816253df67f130830c619f4d5cdd75d5638d02cd9",
+      "styles.css": "f7a4fa3cac91fdf959b3e5478e8919605196488ae28cec971c89d60538a1cccb"
+    }
+  },
+  "draftline-resume": {
+    "archive": "14bc8afcab03df1e93b39238a9819ab929dafb9912a2533900abb12f34efb0ba",
+    "entries": {
+      "api.ts": "3c419b2609d95458c3cc119cd39e6ed68d6b87fe95ad390f1bfff6d379b9b302",
+      "app.js": "82ac3570a254266b536023de5b9863084d2fa1b9f53e589cc05d32c8caaec1d1",
+      "DemoPdf.tsx": "c6e17f527e0c580f5f86d92f687e86ed446f5e282d099c191270da75337831cc",
+      "examples.ts": "b8fb73466b25c9b70ecbbf750e799d33b28a7bb9f8af01209ea0a85c2e9459ba",
+      "index.html": "5e5ab40b0bd24756aec96c4fdd80f91f59aa15145c96ebdd2d57647903d7eb03",
+      "Index.tsx": "f509e1f9919e9d2888a6d00d52a8b9f7619ea8dad2d689062a5ef6dd5f629e48",
+      "ResumeSheet.tsx": "840095a3900dfdbafe6d2d54a56bf5d5430def0dab148cfaeca10a9983f29c35",
+      "ResumeStudio.tsx": "83ad71c09047e0bdc9f536784b72bdec09179ac792bd65b742bfbad2504c2720",
+      "SampleGallery.tsx": "4bea0419fe171c50a3b355a4998ef19761f176d5971a09a342808517311647e5",
+      "SamplePreviewDialog.tsx": "51830a99af8c01c30eed58adc2e3c47899152660dbcaf72606460a2a87c05b50",
+      "samples.ts": "70e74a3bc28d50ce97105d9b0c7cef0aaf83560f59ecbc9dfb96da5809be5b70",
+      "SampleSheet.tsx": "c542ce7bdbe32089fabca37f31b5429274394fb1446aac70e5675b6a266b9ddd",
+      "SiteHeader.tsx": "00d263cc83e9aca4b00b0a63f29a0c206c8778df064cc1fdccce7c99055b6f55",
+      "starter.json": "759d4d96f9e8e93833befb0febaeb735d11f31d17b8a40c9479d89098b6f1580",
+      "styles.css": "b20dabeeec97a8718409509ef7b942b825c8bbe0de993cb27d5fc3e6563d7432",
+      "types.ts": "787b832733bfd69c1ad9e458a8cb701dd84efe747ef818319f320aa3a05818b5"
+    }
+  }
+}
