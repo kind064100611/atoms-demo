@@ -18,8 +18,8 @@ from dependencies.auth import get_current_user
 from models.auth import User
 from models.builder_projects import BuilderProjects as Project
 from models.builder_records import BuilderRecords as Record
-from services.builder_ai import Arcade, generate
-from services.builder_rules import Definition, Operation, Strict, apply
+from services.builder_ai import generate
+from services.builder_rules import Operation, Strict
 
 logger = logging.getLogger(__name__)
 trace = ContextVar('builder_trace', default='local')
@@ -105,7 +105,8 @@ async def records(db, owner, pid):
 
 def view(p):
     versions = p.pop('versions')
-    return dict(**p, definition=versions[-1] if versions else None)
+    latest = versions[-1] if versions else {}
+    return dict(**p, files=latest.get('files'), execution='blocked')
 
 
 @router.get('')
@@ -136,18 +137,15 @@ async def revise(pid: str, body: Change, user: Owner):
         _, current = await load(db, user.id, pid, body.revision)
     stage.set('AI')
     logger.info('builder ref=%s stage=AI start', trace.get())
-    spec = await generate(view(current)['definition'], body.text)
+    previous = current['versions'][-1] if current['versions'] else None
+    spec = await generate(previous, body.text)
     logger.info('builder ref=%s stage=AI validated', trace.get())
     async with store(True) as db:
         row, p = await load(db, user.id, pid, body.revision, lock=True)
-        p['versions'].append(spec.model_dump())
+        p['versions'].append(spec.model_dump(by_alias=True))
         p['revision'] += 1
         p['title'] = row.title = spec.title
-        if isinstance(spec, Arcade):
-            summary = f'目标 {spec.target} 分，速度 {spec.speed}，生命 {spec.lives}。'
-        else:
-            summary = '操作：' + '、'.join([spec.add, *[a.label for a in spec.actions]])
-        p['messages'].append(dict(request=body.text, reply=f'{spec.title} · 第 {p["revision"]} 版已生成。{summary}'))
+        p['messages'].append(dict(request=body.text, reply=f'{spec.title} · Source revision {p["revision"]} saved. Execution blocked pending verified isolation.'))
         row.body = json.dumps(p)
         return dict(**view(p), records=await records(db, user.id, pid))
 
@@ -156,35 +154,27 @@ async def revise(pid: str, body: Change, user: Owner):
 async def mutate(pid: str, body: Operation, user: Owner):
     async with store(True) as db:
         _, p = await load(db, user.id, pid, body.revision, lock=True)
-        latest = p['versions'][-1]
-        if latest.get('kind') == 'game':
-            if body.op != 'create' or body.id or body.action or body.version or set(body.values) != {'score'}:
-                raise HTTPException(422, '游戏仅可保存成绩。')
-            score = body.values['score']
-            if not score.isascii() or not score.isdecimal() or int(score) > latest['target']:
-                raise HTTPException(422, '成绩超出范围。')
-            row = await db.scalar(select(Record).where(Record.user_id == user.id, Record.project_key == pid))
-            best = max(int(score), json.loads(row.body)['score'] if row else 0)
-            if row is None:
-                row = Record(user_id=user.id, project_key=pid, record_key=str(uuid4()))
-                db.add(row)
-            row.body = json.dumps(dict(score=best))
+        if 'files' not in p['versions'][-1]:
+            raise HTTPException(409, 'Generate a source revision before changing records.')
+        if body.op == 'create':
+            db.add(Record(user_id=user.id, project_key=pid, record_key=str(uuid4()),
+                          body=json.dumps(dict(version=1, values=body.values))))
         else:
-            row = None
-            if body.op != 'create':
-                row = await db.scalar(select(Record).where(Record.user_id == user.id, Record.project_key == pid,
-                                                           Record.record_key == body.id))
-                if row is None:
-                    raise HTTPException(404, '未找到记录。')
-            try:
-                data = apply(Definition.model_validate(latest), body, json.loads(row.body) if row else None)
-            except ValueError as exc:
-                raise HTTPException(409, str(exc)) from None
-            if data is None:
+            row = await db.scalar(select(Record).where(Record.user_id == user.id, Record.project_key == pid,
+                                                       Record.record_key == body.id))
+            if row is None:
+                raise HTTPException(404, 'Record not found.')
+            data = json.loads(row.body)
+            if body.version != data.get('version', 1):
+                raise HTTPException(409, 'Record changed. Reload before editing.')
+            if body.op == 'delete':
                 await db.delete(row)
-            elif row is None:
-                db.add(Record(user_id=user.id, project_key=pid, record_key=str(uuid4()), body=json.dumps(data)))
             else:
+                values = data.setdefault('values', {})
+                values.update(body.values)
+                if len(values) > 32:
+                    raise HTTPException(422, 'Record field limit exceeded.')
+                data['version'] = body.version + 1
                 row.body = json.dumps(data)
         await db.flush()
         return await records(db, user.id, pid)

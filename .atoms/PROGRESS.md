@@ -34,6 +34,9 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 14 | AI 连通性、存储异常及构建回归 | Alex | done | 开发环境真实 AI 生成版本 1；临时库权限异常及模拟 AI 超时分别返回 STORE_ACCESS、AI；构建通过 |
 | 15 | 授权新增两表、切换托管存储、支持 AI 生成小游戏和实际定义查看 | Alex | done | 未发布，未写线上测试记录 |
 | 16 | 本地数据库、生成与游戏回归、构建及渲染 | Alex | done | 真实模型生成贪吃蛇，速度 3→7、内存库最高分保留；构建和首页通过，未验证线上读写与登录后交互 |
+| 17 | V2 real source bundles via deepseek-v4-pro, validated revisions, scoped records and Code | Alex | done | Preserved shell and public demos |
+| 18 | V2 source, data and build regression | Alex | done | Real-model puzzle r1, kiln log r1/r2, local CRUD, rejection, build and home passed |
+| 19 | V2 untrusted runtime and evaluator acceptance | Alex | blocked | No verified credential-free execution environment with enforced egress denial |
 
 ## Progress Log
 

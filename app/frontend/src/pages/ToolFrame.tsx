@@ -1,31 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
-import { z } from 'zod';
-import source from './tool.html?raw';
-import arcade from './arcade.html?raw';
-import { api, type Project } from './builderApi';
-import { errorDetail } from '@/lib/resume/api';
+import { useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
+import type { Project } from './builderApi';
 
-const operation=z.object({op:z.enum(['create','update','delete','action']),id:z.string().max(36),version:z.number().int().nonnegative(),action:z.string().max(32),values:z.record(z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),z.string().max(300))}).strict();
-export default function ToolFrame({project}:{project:Project}){
-  const renderer=project.definition?.kind==='game'?arcade:source;
-  const [html]=useState(()=>renderer.replace(/__NONCE__/g,crypto.randomUUID().replace(/-/g,'')));
-  const connection=useRef<MessagePort>();
-  useEffect(()=>()=>connection.current?.close(),[]);
-  function bind(target:Window){
-    connection.current?.close();
-    const {port1,port2}=new MessageChannel();connection.current=port1;
-    let pending=false;
-    port1.onmessage=async event=>{
-      if(pending)return;
-      const parsed=operation.safeParse(event.data);
-      if(!parsed.success){port1.postMessage({error:'Invalid record operation.'});return}
-      pending=true;
-      try{
-        const rows=await api(`/${project.id}/records`,{...parsed.data,revision:project.revision});
-        port1.postMessage({rows});
-      }catch(e){port1.postMessage({error:errorDetail(e,'Could not save. Reload and retry.')})}finally{pending=false}
-    };
-    target.postMessage({definition:project.definition,records:project.records},'*',[port2]);
-  }
-  return <iframe title="Generated app" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={html} onLoad={e=>bind(e.currentTarget.contentWindow!)}/>;
+const names = ['index.html','styles.css','app.js'] as const;
+
+export default function ToolFrame({project,code}:{project:Project;code:boolean}){
+  const [name,setName] = useState<typeof names[number]>('app.js');
+  if (!project.files) return <p>Legacy revision retained. Send a change to generate source files.</p>;
+  if (!code) return <div className="m-auto max-w-md px-6 text-center text-slate-600" role="status">
+    <ShieldAlert className="mx-auto mb-3 text-amber-700" size={30}/>
+    <h3 className="mb-2 text-lg font-semibold text-slate-900">Preview execution blocked</h3>
+    Revision {project.revision} is saved. A credential-free runner with verified outbound network blocking is not available. Inspect the files in Code.
+  </div>;
+  return <section className="flex min-h-0 flex-1 flex-col bg-slate-950 text-slate-100">
+    <nav aria-label="Source files" className="flex flex-wrap gap-1 border-b border-slate-700 p-2">
+      {names.map(file=><button key={file} aria-pressed={file===name} onClick={()=>setName(file)} className="rounded px-3 py-2 text-sm aria-pressed:bg-slate-700">{file}</button>)}
+    </nav>
+    <pre key={name} tabIndex={0} className="flex-1 overflow-auto whitespace-pre p-5 text-sm leading-6"><code>{project.files[name]}</code></pre>
+  </section>;
 }

@@ -83,11 +83,8 @@ function Editor({id}:{id:string}){
     <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder="Describe a change…" maxLength={2000} value={text} disabled={busy} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={busy||!text.trim()||(!project&&!isNew)}>{project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>
   </section><section className="canvas">
     <h2><button aria-pressed={!showCode} onClick={()=>setShowCode(false)}>Preview</button>
-      {project?.definition && <button className="text-sm" aria-pressed={showCode} onClick={()=>setShowCode(!showCode)}>{showCode?'返回预览':'查看定义代码'}</button>}
+      {project?.files && <button className="text-sm aria-pressed:underline" aria-pressed={showCode} onClick={()=>setShowCode(true)}>Code</button>}
       <span className="badge" role="status">{status}</span></h2>
-    {project?.definition ? <div className="relative min-h-0 flex-1">
-      <ToolFrame key={project.revision} project={project}/>
-      {showCode && <div className="absolute inset-0 overflow-auto bg-slate-950 p-5 text-slate-100"><p className="mb-4 text-sm text-sky-300">当前版本使用的 JSON 应用定义</p><pre className="whitespace-pre-wrap break-words text-sm">{JSON.stringify(project.definition,null,2)}</pre></div>}
-    </div> : <p>{busy?'正在生成…':'可生成表单工具或贪吃蛇、接物、躲避、射击小游戏。'}</p>}
+    {project?.revision ? <ToolFrame key={project.revision} project={project} code={showCode}/> : <p>{busy?'Generating source…':'Describe your browser app to generate its source. Live execution is currently blocked.'}</p>}
   </section></div>;
 }

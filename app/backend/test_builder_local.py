@@ -1,68 +1,64 @@
-"""Local business rules, no live accounts or shared database."""
+"""Opt-in real-model source test. No browser, generated code execution or shared records."""
 import asyncio
-from contextlib import AsyncExitStack, asynccontextmanager
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+import hashlib
+import json
+import logging
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
-from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from routers import builder as b
+from services import builder_ai
 
 
-@asynccontextmanager
-async def local_db():
+async def check_source():
+    owner = SimpleNamespace(id='local-only')
+    for name, text in [('puzzle', 'Make a tiny 4 by 4 lights puzzle. Pressing a cell flips it and its orthogonal neighbors. Count moves and detect all lights off.'),
+                       ('utility', 'Build a compact kiln log using draftline.list and draftline.create to save glaze names and firing temperature as strings. Display recorded entries.')]:
+        pid = (await b.create(b.Idea(text=text), owner))['id']
+        first = await b.revise(pid, b.Change(text=text, revision=0), owner)
+        js = first['files']['app.js']
+        assert first['revision'] == 1 and first['execution'] == 'blocked'
+        assert set(first['files']) == {'index.html','styles.css','app.js'}
+        print(name, 'r1 JS bytes', len(js.encode()), 'digest', hashlib.sha256(js.encode()).hexdigest()[:12], flush=True)
+        if name == 'puzzle':
+            print('Puzzle static source markers:', [s for s in ('toggle','flip','moves','win','neighbors') if s in js.lower()])
+            continue
+        assert 'draftline' in js and '.create(' in js and '.list(' in js
+        row, = await b.mutate(pid, b.Operation(revision=1, op='create', values={'glaze':'Sample','temperature':'800'}), owner)
+        second = await b.revise(pid, b.Change(text='Add a live text filter for glaze names. Preserve all storage keys.',revision=1), owner)
+        assert second['revision'] == 2 and second['files']['app.js'] != js
+        assert 'filter' in second['files']['app.js'].lower()
+        print('utility r2 JS digest',hashlib.sha256(second['files']['app.js'].encode()).hexdigest()[:12])
+        assert second['records'] == [row] and await b.project(pid, owner) == second
+        broken = dict(title='Invalid', files={**second['files'], 'app.js':'function invalid( { document.addEventListener('})
+        with patch.object(builder_ai.AIHubService, 'gentxt', return_value=SimpleNamespace(content=json.dumps(broken))):
+            try:
+                await b.revise(pid, b.Change(text='change',revision=2),owner)
+            except HTTPException as exc:
+                assert exc.status_code == 422
+            else:
+                raise AssertionError('Invalid JS accepted')
+        assert await b.project(pid,owner) == second
+        changed, = await b.mutate(pid, b.Operation(revision=2, op='update', id=row['id'],version=1, values={'temperature':'900'}), owner)
+        assert changed['values'] == {'glaze':'Sample','temperature':'900'}
+        assert not await b.mutate(pid, b.Operation(revision=2, op='delete', id=row['id'],version=2), owner)
+        print('Retained record on reload, invalid JS rejected (422), revision unchanged, CRUD passed')
+
+
+async def main():
+    logging.disable(logging.CRITICAL)
     engine = create_async_engine('sqlite+aiosqlite:///:memory:')
     try:
         async with engine.begin() as connection:
             for model in (b.Project, b.Record):
                 await connection.run_sync(model.__table__.create)
         with patch.object(b, 'db_manager', SimpleNamespace(session=async_sessionmaker(engine, expire_on_commit=False))):
-            yield
+            await check_source()
     finally:
         await engine.dispose()
 
 
-async def check():
-    owner = SimpleNamespace(id='local-fixture')
-    spec = b.Definition(title='Reading', add='Add book', initial='Unread',
-                        fields=[dict(key='book', label='Book')],
-                        actions=[dict(key='finish', label='Finish', source='Unread', target='Read')])
-    updated = b.Definition.model_validate(dict(spec.model_dump(),
-        fields=[*spec.fields, dict(key='note', label='Note')],
-        actions=[*spec.actions, dict(key='reread', label='Read again', source='Read', target='Unread', inputs=['note'])]))
-    assert updated.compatible(spec) and not spec.compatible(updated)
-    async with local_db(), AsyncExitStack() as stack:
-        stack.enter_context(patch.object(b, 'generate', side_effect=[spec, updated]))
-        pid = (await b.create(b.Idea(text='Books'), owner))['id']
-        await b.revise(pid, b.Change(text='Reading', revision=0), owner)
-        row, = await b.mutate(pid, b.Operation(op='create', revision=1, values={'book':'Fiction A'}), owner)
-        def transition(action, revision, version, **values):
-            return b.mutate(pid, b.Operation(op='action', id=row['id'], version=version, revision=revision, action=action, values=values), owner)
-        finished, = await transition('finish', 1, 1)
-        assert finished['state'] == 'Read'
-        try:
-            await transition('finish', 1, 2)
-            raise AssertionError('Repeat was accepted')
-        except HTTPException as exc:
-            assert exc.status_code == 409
-        assert (await b.project(pid, owner))['records'] == [finished]
-        await b.revise(pid, b.Change(text='Add note', revision=1), owner)
-        assert (await b.project(pid, owner))['records'] == [finished]
-        await transition('reread', 2, 2, note='Again')
-        saved = await b.project(pid, owner)
-        assert saved['records'][0]['values'] == {'book':'Fiction A','note':'Again'}
-        try:
-            b.Operation(op='unknown', revision=2)
-            raise AssertionError('Unknown operation accepted')
-        except ValidationError:
-            pass
-        assert saved == await b.project(pid, owner)
-        await b.mutate(pid, b.Operation(op='update', revision=2, version=3, id=row['id'], values={'book':'Fiction B'}), owner)
-        await b.mutate(pid, b.Operation(op='delete', revision=2, version=4, id=row['id']), owner)
-        assert not (await b.project(pid, owner))['records']
-        print('Local reading fixture: CRUD, repeat rejection (409), retained records, new action, invalid operation passed')
-
-
 if __name__ == '__main__':
-    asyncio.run(check())
+    asyncio.run(main())

@@ -28,5 +28,8 @@ python-jose[cryptography]>=3.3.0
 openai==2.16.0
 sse-starlette>=1.6.0
 PyMuPDF
+# Static source validation only
+esprima==4.0.1
+tinycss2>=1.4,<2
 # payment module dependencies
 stripe>=12.0.0

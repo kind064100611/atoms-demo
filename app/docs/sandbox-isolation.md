@@ -1,5 +1,14 @@
 # Draftline — sandbox and acceptance evidence
 
+## V2 — source revision report, build index-DnpJBdq3 (Preview only)
+
+- Pass, source only: real server model, direct Python handlers, disposable identity, in-memory database. A 4×4 lights puzzle yielded three parsed files, r1 JS digest prefix 043adc77b591 (3867 bytes); static markers included toggle, moves and neighbors. No gameplay executed.
+- Pass, source and storage only: a kiln log yielded r1 JS b3b4b60acbcc (5269 bytes) referencing list and create. A follow-up requesting a live glaze filter produced changed JS r2 65dd63336382 containing filter logic markers. A synthetic record created through the backend remained identical after the revision and fresh session read. An intentionally malformed JS fixture returned 422 without changing r2 or data. Partial record update and deletion passed. Digests are SHA-256 prefixes of transient JS files, not deployed projects.
+- Blocked: no verified credential-free execution environment with enforced outbound denial. Source is displayed as escaped text only. No runtime capability is issued. No claims of browser, process, host, tenant or environment isolation. Static checks are not security evidence.
+- Not verified: independent evaluator entering unseen prompts through the blank homepage, actual game rules, visible edit behavior, preview record operations, sign-in recovery, or negative isolation tests. No production writes or publication in V2.
+
+## Historical V1 evidence
+
 > 更新：经授权新增 builder_projects 与 builder_records 两张共享库业务表，已核对 schema。新版本不再使用服务器本地文件；旧记录未迁移。下文为此前版本的历史测试结果，不证明新版本线上读写或环境隔离。未向共享库写入测试记录，未发布。
 
 Revision for all checks: V1 working tree on 1f66886, frontend build index-BvwCeejw, 2026-12-24. **Release blocked.** No Publish, live configuration changes, shared schema migration, account creation, shared fixtures, or payment activation. For every unrun scenario, API status and before/after values are unavailable, not evidence of rejection. No tokens, personal data or real drafts are included.

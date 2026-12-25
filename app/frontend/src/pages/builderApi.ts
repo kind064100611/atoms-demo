@@ -14,7 +14,8 @@ export function takeSubmission(id: string) {
 export interface Project {
   id:string; title:string; idea:string; revision:number;
   messages:{request:string;reply:string}[];
-  definition:Record<string,unknown>|null;
+  files:Record<'index.html'|'styles.css'|'app.js',string>|null;
+  execution:'blocked';
   records:unknown[];
 }
 export async function api<T>(path:string,data?:Record<string,unknown>):Promise<T>{
