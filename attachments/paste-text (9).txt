@@ -1,0 +1,29 @@
+# V4 — Make the runtime agent understand requests and revise real code
+
+Apply this as a focused follow-up to V2 and V3 in the existing Draftline Atoms project. Improve the requirement-to-code pipeline used when a visitor clicks **Build my app** or sends a change in the workspace. Do not redesign the homepage, preset prompt buttons, showcase, editor tabs, or Draftline PDF flow. Keep V2's source execution and data isolation boundaries and V3's visible progress. Stop in Preview; do not publish automatically.
+
+## 1. Keep the existing runtime model integration, but change what the app asks it to do
+
+Atoms' own development Agent builds this platform. It is not the agent that receives a visitor's prompt in the deployed app. Reuse the project's configured server-side runtime model integration (`AIHubService` where available); do not create a new provider account, expose keys to the browser, or assume the Atoms editor's tools are automatically available at runtime. If the runtime model is unavailable, show the configuration blocker honestly.
+
+Inspect the actual generation entry point, currently `app/backend/services/builder_ai.py` and the builder router's generation handler. The old path sends a request and the previous JSON definition, then limits the model to predefined application shapes and game modes. Replace that path with requirement understanding followed by **real source generation**. Do not add another classifier that selects a fixed app, game type, or canned component. Limit what the runtime can do, not what kinds of app ideas it can understand.
+
+## 2. Give the model the context it needs
+
+- Pass the current request, the latest working source revision for edits, the relevant recent conversation, previously confirmed requirements, and a compact description of supported runtime and persistence capabilities. For an unrelated new project, do not reuse another project's context. Do not send session tokens, keys, or raw user business records that are not needed for implementation.
+- Have the model produce one of three explicit outcomes: **Ready** — a short public plan naming the user interactions, data to save, and any material assumption; **Clarification needed** — one focused question whose answer would affect the result; **Blocked** — the actual unsupported capability or safety boundary and, when applicable, an in-scope alternative. Do not block a request merely because its game mechanic or tool does not match a demo.
+- Default to **Ready** when a reasonable assumption is sufficient. Do not require the user to approve routine plans. Ask before doing anything destructive to existing records and retain the working revision until the answer arrives. Reuse the existing project and conversation when the visitor responds; do not create a new project or treat the clarification as a new, unrelated build.
+- Show the public plan or question in **Agent conversation**. Do not request, store, or display hidden reasoning, system instructions, or private chain-of-thought. A plan is a concise description of what will be built, not a transcript of the model's deliberation.
+
+## 3. Turn the agreed requirements into working source
+
+- When ready, generate or revise actual HTML/CSS/JavaScript files for the requested behavior, as specified in V2. For follow-up edits, preserve unaffected functionality and stable data bindings. Save confirmed requirements and the new code revision separately from the app's records. A normal edit must not reset existing data.
+- Validate the candidate bundle on the backend. Run allowed source only in the verified, isolated browser preview. **Code** must show the same revision that **Preview** runs. Do not call an app ready on the strength of a model message; report only actual events such as plan produced, candidate received, validation passed or failed, revision saved, and preview loaded. If the output is invalid or isolation cannot be enforced, do not replace the last working revision or fall back to a prebuilt app.
+- No shell execution, arbitrary packages, external scripts, or standalone deployment are required. Preserve valid draft access and per-project server authorization. V4 is not permission to loosen the isolation requirements.
+
+## 4. Acceptance checks
+
+1. From the blank homepage, enter a clear, previously unseen browser app idea. The public plan must reflect its actual rules, and the generated source must implement them in Preview without selecting a demo or asking unnecessary questions.
+2. Make a deliberately ambiguous request whose answer materially affects behavior. Verify that one useful question appears, no candidate revision becomes active before the answer, and answering continues the same project. Verify that a simple, clear styling change does not require confirmation.
+3. Create a saved record, then ask the agent to add a feature using a reference to a previous turn rather than restating the app. Confirm it resolves that context, changes the actual source, and leaves the original record and unrelated behavior intact after reopening.
+4. Cause an invalid or unsupported change. Confirm the real error appears in the timeline and the prior code, Preview, and data still work. Report which checks were actually run, including any blocked by configuration or unresolved V2 work. Do not claim generation or persistence from a static example alone.

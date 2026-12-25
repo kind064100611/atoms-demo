@@ -105,6 +105,7 @@ async def records(db, owner, pid):
 
 
 def view(p):
+    p.pop('staged', None)
     versions = p.pop('versions')
     latest = versions[-1] if versions else {}
     return dict(**p, files=latest.get('files'), execution='isolated-vm')
@@ -138,8 +139,18 @@ class Job(Strict):
 
 
 def context_for(p, text):
-    return dict(idea=p['idea'], request=text, requirements=p.get('requirements', [])[-12:],
-                recent=p['messages'][-6:], current=p['versions'][-1] if p['versions'] else None)
+    history = p['messages']
+    if history and history[-1].get('state') == 'generating':
+        history = history[:-1]
+    recent = [{key: turn[key] for key in ('request', 'plan', 'state', 'revision') if key in turn}
+              for turn in history[-8:]]
+    context = dict(idea=p['idea'], request=text, requirements=p.get('requirements', [])[-12:],
+                   recent=recent, revision=p['revision'], current=p['versions'][-1] if p['versions'] else None)
+    if history and history[-1].get('state') == 'question':
+        prior = history[-1]
+        context['clarification'] = dict(original=prior.get('original', prior['request']),
+                                        question=prior['plan']['question'], answer=text)
+    return context
 
 
 def last_job(p, job):
@@ -175,7 +186,8 @@ async def prepare(pid: str, body: Change, user: Owner):
         last = history[-1] if history else {}
         if last.get('state') in ('planning','generating') and time()-last['updated'] < 240:
             raise HTTPException(409, 'Another build is already running.')
-        if last.get('state') in ('planning','planned','generating'):
+        if last.get('state') in ('planning','planned','generating','staged'):
+            p.pop('staged', None)
             last.update(state='failed', error='The previous build was interrupted.')
             last['events'].append('Build interrupted')
         context = context_for(p, body.text)
@@ -184,9 +196,10 @@ async def prepare(pid: str, body: Change, user: Owner):
     try:
         stage.set('PLAN')
         public = await plan(context)
-        question = public['question']
-        return await progress(user.id, pid, job, 'Clarification needed' if question else 'Plan ready',
-                              plan=public, state='question' if question else 'planned')
+        event, state = {'ready': ('Plan ready', 'planned'), 'clarification': ('Clarification needed', 'question'),
+                        'blocked': ('Blocked', 'blocked')}[public['outcome']]
+        return await progress(user.id, pid, job, event, plan=public, state=state,
+                              original=context.get('clarification', {}).get('original', body.text))
     except Exception as exc:
         await failure(user.id, pid, job, exc)
         raise
@@ -220,23 +233,45 @@ async def revise(pid: str, body: Job, user: Owner):
         stage.set('AI')
         spec = await generate(previous, turn['request'], context, candidate)
         saved = spec.model_dump(by_alias=True)
-        before = (previous or {}).get('files', {})
-        changed = [name for name, value in saved['files'].items() if before.get(name) != value]
-        await progress(user.id, pid, body.job, 'Validation passed')
         async with store(True) as db:
             row, p = await load(db, user.id, pid, body.revision, lock=True)
             turn = last_job(p, body.job)
-            p['versions'].append(saved)
-            p['revision'] += 1
-            p['title'] = row.title = spec.title
-            p.setdefault('requirements', []).append(dict(request=turn['request'], plan=turn['plan']))
-            turn['events'].append('Revision saved')
-            turn.update(revision=p['revision'], files=changed, state='saved', updated=time())
+            p['staged'] = saved
+            turn['events'].append('Validation passed')
+            turn.update(state='staged', updated=time())
             row.body = json.dumps(p)
-            return dict(**view(p), records=await records(db, user.id, pid))
+            return dict(files=saved['files'], records=await records(db, user.id, pid))
     except Exception as exc:
         await failure(user.id, pid, body.job, exc)
         raise
+
+
+class Startup(Job):
+    started: bool
+
+
+@router.post('/{pid}/startup')
+async def startup(pid: str, body: Startup, user: Owner):
+    async with store(True) as db:
+        row, p = await load(db, user.id, pid, body.revision, lock=True)
+        turn = last_job(p, body.job)
+        if turn['state'] != 'staged' or not p.get('staged'):
+            raise HTTPException(409, 'This candidate is no longer pending.')
+        saved = p.pop('staged')
+        if not body.started:
+            turn['events'].append('Preview startup failed')
+            turn.update(state='failed', error='The candidate could not start in isolation. Check browser support or simplify the request. No revision was changed.', updated=time())
+        else:
+            before = p['versions'][-1].get('files', {}) if p['versions'] else {}
+            changed = [name for name, value in saved['files'].items() if before.get(name) != value]
+            p['versions'].append(saved)
+            p['revision'] += 1
+            p['title'] = row.title = saved['title']
+            p.setdefault('requirements', []).append(dict(original=turn['original'], request=turn['request'], plan=turn['plan']))
+            turn['events'].append('Revision saved')
+            turn.update(revision=p['revision'], files=changed, state='saved', updated=time())
+        row.body = json.dumps(p)
+        return dict(**view(p), records=await records(db, user.id, pid))
 
 
 @router.post('/{pid}/loaded')
@@ -256,7 +291,7 @@ async def preview_loaded(pid: str, body: Job, user: Owner):
 async def mutate(pid: str, body: Operation, user: Owner):
     async with store(True) as db:
         _, p = await load(db, user.id, pid, body.revision, lock=True)
-        if 'files' not in p['versions'][-1]:
+        if not p['versions'] or 'files' not in p['versions'][-1]:
             raise HTTPException(409, 'Generate a source revision before changing records.')
         if body.op == 'create':
             db.add(Record(user_id=user.id, project_key=pid, record_key=str(uuid4()),

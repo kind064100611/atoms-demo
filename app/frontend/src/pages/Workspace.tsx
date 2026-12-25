@@ -39,6 +39,7 @@ function Timeline({turn,open}:{turn:Turn;open:()=>void}){
       {event==='Plan ready'&&plan&&<dl className="mt-2 space-y-2 rounded-lg bg-slate-50 p-3 text-slate-700">
         {Object.entries({Scope:plan.overview,Interactions:plan.interactions,Data:plan.persistence,Assumption:plan.assumption}).map(([label,value])=>value&&<div key={label}><dt className="font-semibold">{label}</dt><dd>{value}</dd></div>)}
       </dl>}
+      {event==='Blocked'&&<div className="mt-2 text-amber-900">{plan?.reason}{plan?.alternative&&<div>Alternative: {plan.alternative}</div>}</div>}
       {event==='Clarification needed'&&<div className="mt-2 font-semibold">{plan?.question}</div>}
       {event==='Revision saved'&&<div className="mt-1 text-xs leading-5 text-slate-600">Revision {turn.revision} · {turn.files?.length ? `${turn.revision===1?'Created':'Changed'}: ${turn.files.join(', ')}` : 'No source changes'}{turn.revision!>1&&!!turn.files?.length&&<div>Change summary: {plan?.overview}</div>}<br/><button onClick={open} className="font-semibold text-blue-800 underline">View current Code</button></div>}
     </li>)}</ol>{turn.error&&<div className="text-red-800">{turn.error}</div>}
@@ -57,8 +58,8 @@ function Editor({id}:{id:string}){
   const running=last&&['planning','generating'].includes(last.state||'')&&Date.now()/1000-(last.updated||0)<240;
   const waiting=busy||running;
   const question=last?.state==='question';
-  const status=waiting?(last?.state==='generating'?'Building':'Planning'):error||last?.error?'Build failed':question?'Needs your answer':project?.files?'Saved':project||isNew?'Awaiting request':'Loading';
-  const empty=error||last?.error||(question?last.plan?.question:waiting?'Waiting for validated source…':project?.revision?'Legacy revision retained. Submit a change to generate source.':isNew||project?'Describe your app to get started.':'Loading project…')||'';
+  const status=waiting?(last?.state==='staged'?'Checking isolation':last?.state==='generating'?'Building':'Planning'):last?.state==='blocked'?'Blocked':error||last?.error?'Build failed':question?'Needs your answer':project?.files?'Saved':project||isNew?'Awaiting request':'Loading';
+  const empty=error||last?.error||last?.plan?.reason||(question?last.plan?.question:waiting?'Waiting for validated source…':project?.revision?'Legacy revision retained. Submit a change to generate source.':isNew||project?'Describe your app to get started.':'Loading project…')||'';
   const path='/'+id;
   async function send(p:Project|undefined,request:string){
     if(!request.trim()||busy)return;
@@ -71,8 +72,11 @@ function Editor({id}:{id:string}){
       const turn=await api<Turn>(path+'/plan',{text:request,revision:p.revision});
       setProject(prev=>prev&&({...prev,messages:[...prev.messages.filter(item=>item.job!==turn.job),turn]}));
       setPending('');setText('');
-      if(turn.state==='question')return;
-      const updated=await api<Project>(path+'/generate',{job:turn.job,revision:p.revision});
+      if(turn.state!=='planned')return;
+      const job={job:turn.job,revision:p.revision};
+      const candidate=await api<Pick<Project,'files'|'records'>>(path+'/generate',job);
+      const started=await import('./OfflineFrame').then(m=>m.checkStartup(candidate)).catch(()=>false);
+      const updated=await api<Project>(path+'/startup',{...job,started});
       setProject(updated);
     }catch(e){
       setText(request);fail(errorDetail(e,'Could not complete this build. Retry the request.'));
@@ -119,9 +123,9 @@ function Editor({id}:{id:string}){
       {turns.map((turn,i)=><Timeline key={turn.job||i} turn={turn} open={()=>switchMode('Code')}/>)}
       {pending&&last?.request!==pending&&<p>{pending}</p>}
       {isNew&&<p>Start with this suggestion or write your own. No demo data has been copied.</p>}
-      {waiting&&<div role="status" className="text-sm text-slate-600">{last?.state==='generating'?'Waiting for source and validation…':'Waiting for the project plan…'}</div>}
+      {waiting&&<div role="status" className="text-sm text-slate-600">{last?.state==='staged'?'Checking isolated startup…':last?.state==='generating'?'Waiting for source and validation…':'Waiting for the project plan…'}</div>}
     </div>
-    {!waiting&&(error||last?.error||last?.state==='planned'||running===false&&['planning','generating'].includes(last?.state||''))&&<div className="issue" role="alert">{error||last?.error||'Build interrupted.'} <button className="underline" onClick={()=>!project&&!isNew?window.location.reload():void send(project,text.trim()||last?.request)}>Retry</button></div>}
+    {!waiting&&(error||last?.error||last?.state==='planned'||last?.state==='staged'||running===false&&['planning','generating'].includes(last?.state||''))&&<div className="issue" role="alert">{error||last?.error||'Build interrupted.'} <button className="underline" onClick={()=>!project&&!isNew?window.location.reload():void send(project,text.trim()||last?.request)}>Retry</button></div>}
     <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder={question?'Answer the question above…':project?.revision?'Describe a change…':'Describe your app…'} maxLength={2000} value={text} disabled={waiting} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={waiting||!text.trim()||(!project&&!isNew)}>{question?'Send answer':project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>
   </section><ToolFrame project={project} mode={mode} switchMode={switchMode} status={status} empty={empty} onReady={loaded}/></div>;
 }

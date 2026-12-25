@@ -42,6 +42,9 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 22 | V3 exact suggestions, tabs, persisted plan and source events via deepseek-v4-pro, free demo PDF quota | Alex | done | Preview only; shell and sandbox retained |
 | 23 | V3 isolated plan, revision, PDF, runtime and UI checks | Alex | done | Prompt handlers, homepage, kiln log edit/reopen/rejection, PDF 10→9 and cap, build and VM fixture passed; authenticated browser flows, tab state and cross-tab downloads unverified |
 
+| 24 | V4 explicit planning outcomes, contextual answers and isolated startup before promotion via deepseek-v4-pro | Alex | done | Existing UI and scoped storage retained |
+| 25 | V4 isolated model, persistence, failure, runtime and UI checks | Alex | done | Seed lot r1/r2, clarification, style, blocking, invalid JS, reopen, build, VM fixture and homepage passed. Startup callback simulated; signed-in browser execution not verified. Preview only. |
+
 ## Progress Log
 
 - V6 example round: "Try an example" now loads one of 10 complete fictional sample notes (new `lib/resume/examples.ts` catalog) into the main textarea; per-session shuffled queue in sessionStorage (IDs + position only) shows all 10 once, reshuffles without repeating the previous last ID; replacing personal/edited text asks for confirmation (cancel keeps notes and does not consume an example); loads only fill the textarea (no AI, checkout, layout change or draft change) and announce the loaded example to assistive tech. Verified in Preview: 10 unique loads + 11th differs, queue persists across reload, cancel/confirm paths; AI generation from the student and two professional examples produced complete single-page drafts. Type-check, lint, build passed. Not published.

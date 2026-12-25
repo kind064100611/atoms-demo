@@ -1,6 +1,5 @@
-"""Opt-in real-model source test. No browser, generated code execution or shared records."""
+"""Real runtime AI with temporary records; simulate browser acknowledgments, never execute generated JS here."""
 import asyncio
-import hashlib
 import json
 import logging
 from types import SimpleNamespace
@@ -14,48 +13,68 @@ from services import builder_ai
 
 async def check_source():
     owner = SimpleNamespace(id='local-only')
-    async def build(pid, text, revision):
+    idea = ('Make a small seed lot log. Save a label, seeds planted and sprouts as string fields label, planted, sprouts. '
+            'Show each lot and its germination percentage (sprouts divided by planted times 100). Require planted > 0. Use draftline.create and list.')
+    pid = (await b.create(b.Idea(text=idea), owner))['id']
+
+    async def decide(text, revision, expected):
         turn = await b.prepare(pid, b.Change(text=text, revision=revision), owner)
-        assert turn['events'] == ['Request received', 'Plan ready'], turn['state']
-        assert 'glaze' in json.dumps(turn['plan']).lower()
-        result = await b.revise(pid, b.Job(job=turn['job'], revision=revision), owner)
-        saved = result['messages'][-1]
-        assert saved['events'] == turn['events'] + ['Generating source','Candidate received','Validation passed','Revision saved']
-        assert saved['revision'] == revision + 1 and 'app.js' in saved['files']
-        print('Verified plan and events', saved['revision'], saved['files'], flush=True)
+        assert turn['state'] == expected, turn['state']
+        public = turn['plan']
+        print(public['outcome'], public['overview'] or public['question'] or public['reason'], flush=True)
+        return b.Job(job=turn['job'], revision=revision)
+
+    async def generate(job, started=True):
+        staged = await b.revise(pid, job, owner)
+        pending = await b.project(pid, owner)
+        assert pending['revision'] == job.revision and 'staged' not in pending
+        assert pending['messages'][-1]['events'] == ['Request received','Plan ready','Generating source','Candidate received','Validation passed']
+        # The local test exercises the callback contract only, not actual VM readiness.
+        result = await b.startup(pid, b.Startup(**job.model_dump(), started=started), owner)
+        turn = result['messages'][-1]
+        assert 'Preview loaded' not in turn['events']
+        if started:
+            assert result['revision'] == job.revision + 1 and result['files'] == staged['files']
+            assert turn['events'][-1] == 'Revision saved'
+            print('Saved via simulated startup:', result['revision'], turn['files'], flush=True)
+        else:
+            assert turn['events'][-1] == 'Preview startup failed'
         return result
 
-    for name, text in [('utility', 'Build a compact kiln log using draftline.list and draftline.create to save glaze names and firing temperature as strings with keys glaze and temperature. Display recorded entries.')]:
-        pid = (await b.create(b.Idea(text=text), owner))['id']
-        first = await build(pid, text, 0)
-        js = first['files']['app.js']
-        assert first['revision'] == 1 and first['execution'] == 'isolated-vm'
-        assert set(first['files']) == {'index.html','styles.css','app.js'}
-        print(name, 'r1 JS bytes', len(js.encode()), 'digest', hashlib.sha256(js.encode()).hexdigest()[:12], flush=True)
-        assert 'draftline' in js and '.create(' in js and '.list(' in js
-        row, = await b.mutate(pid, b.Operation(revision=1, op='create', values={'glaze':'Sample','temperature':'800'}), owner)
-        second = await build(pid, 'Add a live text filter for glaze names. Preserve all storage keys.', 1)
-        assert second['revision'] == 2 and second['files']['app.js'] != js
-        assert 'filter' in second['files']['app.js'].lower()
-        print('utility r2 JS digest',hashlib.sha256(second['files']['app.js'].encode()).hexdigest()[:12])
-        assert second['records'] == [row] and await b.project(pid, owner) == second
-        broken = dict(title='Invalid', files={**second['files'], 'app.js':'function invalid( { document.addEventListener('})
-        with patch.object(b, 'plan', return_value=second['messages'][-1]['plan']):
-            turn = await b.prepare(pid, b.Change(text='change', revision=2), owner)
-        with patch.object(builder_ai.AIHubService, 'gentxt', return_value=SimpleNamespace(content=json.dumps(broken))):
-            try:
-                await b.revise(pid, b.Job(job=turn['job'],revision=2),owner)
-            except HTTPException as exc:
-                assert exc.status_code == 422
-            else:
-                raise AssertionError('Invalid JS accepted')
-        after = await b.project(pid,owner)
-        assert all(after[k] == second[k] for k in ('revision','records','files'))
-        assert after['messages'][-1]['events'] == ['Request received','Plan ready','Generating source','Candidate received','Build failed']
-        changed, = await b.mutate(pid, b.Operation(revision=2, op='update', id=row['id'],version=1, values={'temperature':'900'}), owner)
-        assert changed['values'] == {'glaze':'Sample','temperature':'900'}
-        assert not await b.mutate(pid, b.Operation(revision=2, op='delete', id=row['id'],version=2), owner)
-        print('Retained record on reload, invalid JS rejected (422), revision unchanged, CRUD passed')
+    first = await generate(await decide(idea, 0, 'planned'))
+    js = first['files']['app.js']
+    assert all(token in js for token in ('planted','sprouts','100','.create(','.list('))
+    row, = await b.mutate(pid, b.Operation(revision=1, op='create', values={'label':'LocalSample','planted':'20','sprouts':'16'}), owner)
+    change = 'Add a pass/fail badge based on the percentage we discussed. My program has a mandatory cutoff, but I have not said what it is. Do not assume one.'
+    await decide(change, 1, 'question')
+    waiting = await b.project(pid, owner)
+    assert waiting['files'] == first['files'] and waiting['revision'] == 1 and waiting['messages'][-1]['events'] == ['Request received','Clarification needed']
+    second = await generate(await decide('Use 73 percent or higher to pass.', 1, 'planned'))
+    assert second['requirements'][-1]['original'] == change
+    js2 = second['files']['app.js']
+    assert js2 != js and all(token in js2 for token in ('73','sprouts','planted','.create(','.list('))
+    assert second['records'] == [row] and await b.project(pid, owner) == second
+    style = await decide('Change only the heading color to dark teal.', 2, 'planned')
+    failed = await generate(style, False)
+    assert failed['files'] == second['files'] and failed['revision'] == 2
+    await decide('Require live remote server synchronization every second across devices. Offline substitutes are not acceptable.', 2, 'blocked')
+    blocked = await b.project(pid, owner)
+    assert blocked['messages'][-1]['events'] == ['Request received', 'Blocked']
+    assert blocked['messages'][-1]['plan']['reason'] and blocked['files'] == second['files']
+    broken = dict(title='Invalid', files={**second['files'], 'app.js':'function invalid( { document.addEventListener('})
+    with patch.object(b, 'plan', return_value=second['messages'][-1]['plan']):
+        job = await decide('Invalid fixture', 2, 'planned')
+    with patch.object(builder_ai.AIHubService, 'gentxt', return_value=SimpleNamespace(content=json.dumps(broken))):
+        try:
+            await b.revise(pid, job, owner)
+        except HTTPException as exc:
+            assert exc.status_code == 422
+        else:
+            raise AssertionError('Invalid JS accepted')
+    after = await b.project(pid, owner)
+    assert all(after[k] == second[k] for k in ('revision','records','files'))
+    assert after['messages'][-1]['events'] == ['Request received','Plan ready','Generating source','Candidate received','Build failed']
+    print('Reopen, clarification, scoped record, simulated startup failure, blocked request and invalid JS retention passed')
 
 
 async def main():

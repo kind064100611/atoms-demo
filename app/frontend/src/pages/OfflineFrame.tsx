@@ -16,6 +16,31 @@ function frameSource() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"></head><body><script nonce="${nonce}">${runtime}</script></body></html>`;
 }
 
+// Run only in the same opaque, CSP-constrained VM as Preview. A candidate has no write bridge.
+export function checkStartup(candidate:Pick<Project,'files'|'records'>):Promise<boolean>{
+  return new Promise(resolve=>{
+    const frame=document.createElement('iframe');
+    if(!('sandbox' in frame)||!window.WebAssembly||!window.MessageChannel||!candidate.files){resolve(false);return}
+    const {port1,port2}=new MessageChannel();
+    const timer=window.setTimeout(()=>finish(false),15000);
+    function finish(ok:boolean){
+      clearTimeout(timer);port1.close();port2.close();frame.remove();resolve(ok);
+    }
+    frame.hidden=true;
+    frame.sandbox.add('allow-scripts');
+    frame.referrerPolicy='no-referrer';
+    frame.allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
+    frame.onload=()=>{
+      try{frame.contentWindow!.postMessage({files:candidate.files,records:candidate.records},'*',[port2])}
+      catch{finish(false)}
+    };
+    port1.onmessage=({data})=>finish(data?.type==='ready');
+    frame.onerror=()=>finish(false);
+    frame.srcdoc=frameSource();
+    document.body.appendChild(frame);
+  });
+}
+
 export default function OfflineFrame({project,onReady}:{project:Project;onReady:()=>void}) {
   const [source]=useState(frameSource);
   const [error,setError]=useState('');
@@ -39,6 +64,9 @@ export default function OfflineFrame({project,onReady}:{project:Project;onReady:
       if(data?.type!=='data')return;
       const parsed=operation.safeParse(data.operation);
       if(!parsed.success){port1.postMessage({error:'记录格式错误'});return}
+      if(parsed.data.op==='delete'&&!window.confirm('Delete this saved record from this project?')){
+        port1.postMessage({error:'Deletion cancelled.'});return;
+      }
       try{
         const rows=await api(`/${project.id}/records`,{...parsed.data,revision:project.revision});
         port1.postMessage({rows});

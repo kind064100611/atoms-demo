@@ -13,9 +13,9 @@ export function takeSubmission(id: string) {
 
 export interface Turn {
   job?:string; request:string; reply?:string; updated?:number;
-  state?:'planning'|'planned'|'question'|'generating'|'failed'|'saved';
+  state?:'planning'|'planned'|'question'|'blocked'|'generating'|'staged'|'failed'|'saved';
   events?:string[]; error?:string; revision?:number; files?:string[];
-  plan?:{overview:string; interactions:string; persistence:string; assumption:string; question:string};
+  plan?:{overview:string; interactions:string; persistence:string; assumption:string; question:string; reason?:string; alternative?:string};
 }
 export interface Project {
   id:string; title:string; idea:string; revision:number;
