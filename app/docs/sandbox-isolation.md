@@ -1,5 +1,9 @@
 # Draftline — sandbox and acceptance evidence
 
+## 离线运行器更新（index-B2QGcu9C）
+
+已替换下文旧版本的固定拦截。独立无同源权限 iframe 使用内嵌 QuickJS/WASM，宿主仅开放受限绘制、DOM、事件和项目记录操作，启动时检查虚拟机全局能力，CSP 默认拒绝网络。离线合成棋盘在模拟 DOM 中通过了接口清单、渲染、键盘、触摸和记录消息往返测试。未使用私人项目，未验证真实浏览器端网络隔离、跨账户隔离或用户已保存的具体游戏；不声明容器隔离。未发布。
+
 ## V2 — source revision report, build index-DnpJBdq3 (Preview only)
 
 - Pass, source only: real server model, direct Python handlers, disposable identity, in-memory database. A 4×4 lights puzzle yielded three parsed files, r1 JS digest prefix 043adc77b591 (3867 bytes); static markers included toggle, moves and neighbors. No gameplay executed.

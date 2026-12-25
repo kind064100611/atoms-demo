@@ -1,0 +1,54 @@
+import { useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
+import { api, type Project } from './builderApi';
+import runtime from './runtime.txt?raw';
+
+const operation = z.object({
+  op: z.enum(['create','update','delete']),
+  id: z.string().max(36), version: z.number().int().nonnegative(),
+  values: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/),z.string().max(2000))
+    .refine(fields => Object.keys(fields).length<=32),
+}).strict();
+
+function frameSource() {
+  const nonce = crypto.randomUUID().replace(/-/g,'');
+  const policy = `default-src 'none'; script-src 'nonce-${nonce}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"></head><body><script nonce="${nonce}">${runtime}</script></body></html>`;
+}
+
+export default function OfflineFrame({project}:{project:Project}) {
+  const [source]=useState(frameSource);
+  const [error,setError]=useState('');
+  const [ready,setReady]=useState(false);
+  const port=useRef<MessagePort>();
+  const frame=useRef<HTMLIFrameElement>(null);
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>{if(!frame.current?.dataset.ready)setError('浏览器未能启动隔离运行器，已停止预览。')},15000);
+    return ()=>{window.clearTimeout(timer);port.current?.close()};
+  },[]);
+  function start(target:Window){
+    if(port.current){setError('预览已停止，请重新打开项目。');return}
+    const {port1,port2}=new MessageChannel();
+    port.current=port1;
+    port1.onmessage=async ({data})=>{
+      if(data?.type==='ready'){
+        if(frame.current)frame.current.dataset.ready='true';
+        setReady(true);frame.current?.focus();return;
+      }
+      if(data?.type==='error'){setError(String(data.message));return}
+      if(data?.type!=='data')return;
+      const parsed=operation.safeParse(data.operation);
+      if(!parsed.success){port1.postMessage({error:'记录格式错误'});return}
+      try{
+        const rows=await api(`/${project.id}/records`,{...parsed.data,revision:project.revision});
+        port1.postMessage({rows});
+      }catch{port1.postMessage({error:'保存失败，请刷新后重试。'})}
+    };
+    target.postMessage({files:project.files,records:project.records},'*',[port2]);
+  }
+  if(error)return <p role="alert" className="m-auto max-w-md p-5 text-center">{error}</p>;
+  return <div className="relative h-full w-full">
+    {!ready&&<div className="absolute inset-0 grid place-content-center bg-white" role="status">启动离线预览…</div>}
+    <iframe ref={frame} sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'" title={`第 ${project.revision} 版应用预览`} referrerPolicy="no-referrer" srcDoc={source} onLoad={e=>start(e.currentTarget.contentWindow!)}/>
+  </div>;
+}

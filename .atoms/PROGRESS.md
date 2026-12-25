@@ -37,6 +37,8 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 17 | V2 real source bundles via deepseek-v4-pro, validated revisions, scoped records and Code | Alex | done | Preserved shell and public demos |
 | 18 | V2 source, data and build regression | Alex | done | Real-model puzzle r1, kiln log r1/r2, local CRUD, rejection, build and home passed |
 | 19 | V2 untrusted runtime and evaluator acceptance | Alex | blocked | No verified credential-free execution environment with enforced egress denial |
+| 20 | 已保存源码的离线虚拟机预览、键盘与触控、项目数据桥 | Alex | done | 独立 iframe 内 QuickJS |
+| 21 | 虚拟机能力、构建、离线交互检查 | Alex | done | 模拟 DOM 样例通过，私有游戏及实际浏览器隔离未验证 |
 
 ## Progress Log
 

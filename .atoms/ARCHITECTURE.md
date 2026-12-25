@@ -6,7 +6,7 @@ last_updated: 2026-12-24T00:40:00Z
 
 ## System Overview
 
-V2 supersedes the V1 runtime: three source files per validated revision, static parsing only, text-only Code tab, execution denied until a verified isolated runtime with network enforcement is available. Existing source-free revisions retained for conversion. No schema changes.
+V2 更新：已保存三文件源码通过无同源权限的 iframe 内 QuickJS/WASM 执行。固定宿主按白名单提供 DOM、输入、计时器和项目记录消息；无网络 API、模块加载器或编辑器凭证；CSP 默认拒绝。代码页显示相同版本。浏览器端隔离与私有项目实际体验未独立验证。
 
 V1：项目和数据通过 db_manager.session 使用已授权的 builder_projects、builder_records，按用户和项目过滤，写入时锁定项目行。模型请求在事务外执行。工具与小游戏均用严格定义和固定沙箱渲染器，游戏最高分按项目保存。
 

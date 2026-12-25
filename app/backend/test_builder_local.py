@@ -19,7 +19,7 @@ async def check_source():
         pid = (await b.create(b.Idea(text=text), owner))['id']
         first = await b.revise(pid, b.Change(text=text, revision=0), owner)
         js = first['files']['app.js']
-        assert first['revision'] == 1 and first['execution'] == 'blocked'
+        assert first['revision'] == 1 and first['execution'] == 'isolated-vm'
         assert set(first['files']) == {'index.html','styles.css','app.js'}
         print(name, 'r1 JS bytes', len(js.encode()), 'digest', hashlib.sha256(js.encode()).hexdigest()[:12], flush=True)
         if name == 'puzzle':

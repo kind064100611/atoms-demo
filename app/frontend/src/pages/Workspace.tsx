@@ -70,7 +70,7 @@ function Editor({id}:{id:string}){
   },[id]);
   const status=busy?'Generating…':project?.revision?`Revision ${project.revision}`:isNew||project?'Awaiting request':error?'Unavailable':'Loading…';
   return <div className="desk"><section className="agent"><h1>{project?.title||'New project'}</h1><h2>Agent conversation</h2>
-    <div className="chat">{project?.messages.map((m,i)=><div key={i}><p>{m.request}</p><p>{m.reply}</p></div>)}
+      <div className="chat">{project?.messages.map((m,i)=><div key={i}><p>{m.request}</p><p>{m.reply.replace(' Execution blocked pending verified isolation.', '')}</p></div>)}
       {project&&!project.revision&&<p>{project.idea}</p>}
       {isNew&&<p>Start with this suggestion or write your own. No demo data has been copied.</p>}
       {busy&&<p role="status">Building and validating your tool…</p>}
@@ -85,6 +85,6 @@ function Editor({id}:{id:string}){
     <h2><button aria-pressed={!showCode} onClick={()=>setShowCode(false)}>Preview</button>
       {project?.files && <button className="text-sm aria-pressed:underline" aria-pressed={showCode} onClick={()=>setShowCode(true)}>Code</button>}
       <span className="badge" role="status">{status}</span></h2>
-    {project?.revision ? <ToolFrame key={project.revision} project={project} code={showCode}/> : <p>{busy?'Generating source…':'Describe your browser app to generate its source. Live execution is currently blocked.'}</p>}
+    {project?.revision ? <ToolFrame key={project.revision} project={project} code={showCode}/> : <p>{busy?'正在生成源码…':'描述你的应用，生成后即可在这里预览。'}</p>}
   </section></div>;
 }

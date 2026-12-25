@@ -106,7 +106,7 @@ async def records(db, owner, pid):
 def view(p):
     versions = p.pop('versions')
     latest = versions[-1] if versions else {}
-    return dict(**p, files=latest.get('files'), execution='blocked')
+    return dict(**p, files=latest.get('files'), execution='isolated-vm')
 
 
 @router.get('')
@@ -145,7 +145,7 @@ async def revise(pid: str, body: Change, user: Owner):
         p['versions'].append(spec.model_dump(by_alias=True))
         p['revision'] += 1
         p['title'] = row.title = spec.title
-        p['messages'].append(dict(request=body.text, reply=f'{spec.title} · Source revision {p["revision"]} saved. Execution blocked pending verified isolation.'))
+        p['messages'].append(dict(request=body.text, reply=f'{spec.title} · 已保存第 {p["revision"]} 版源码。'))
         row.body = json.dumps(p)
         return dict(**view(p), records=await records(db, user.id, pid))
 
