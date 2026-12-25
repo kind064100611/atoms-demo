@@ -56,6 +56,8 @@ export interface DraftState {
 }
 
 export interface ResumeConfig {
+  export_mode: 'free_demo' | 'paid' | 'unavailable';
+  remaining: number | null;
   price_cents: number;
   currency: string;
   price_display: string;

@@ -18,6 +18,7 @@ import {
   createCheckout,
   deleteDraft,
   errorDetail,
+  ensureDemoBrowser,
   exportPdf,
   fetchConfig,
   loadDraft,
@@ -94,6 +95,16 @@ export default function ResumeStudio() {
   const saveTimer = useRef<number | null>(null);
   const latestRef = useRef<{ resume: ResumeDoc | null; contact: ContactInfo }>({ resume: null, contact: EMPTY_CONTACT });
   const verifiedOnce = useRef(false);
+  const saves = useRef(Promise.resolve());
+  const pending = useRef<{ key: string; id: string } | null>(null);
+  const [lastFile, setLastFile] = useState<{ blob: Blob; layout: Layout; draftId: number } | null>(null);
+  const demo = config?.export_mode === 'free_demo';
+  const paidMode = config?.export_mode === 'paid';
+  const exhausted = demo && config.remaining === 0;
+  const refreshConfig = useCallback(async () => {
+    const result = await fetchConfig();
+    setConfig(result);
+  }, []);
 
   const applyDraft = useCallback((next: DraftState) => {
     setDraft(next);
@@ -139,8 +150,15 @@ export default function ResumeStudio() {
   }, [draftId, applyDraft]);
 
   useEffect(() => {
-    fetchConfig().then(setConfig).catch(() => undefined);
-  }, []);
+    void refreshConfig();
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('draftline:exports') : null;
+    if (channel) channel.onmessage = refreshConfig;
+    window.addEventListener('focus', refreshConfig);
+    return () => {
+      channel?.close();
+      window.removeEventListener('focus', refreshConfig);
+    };
+  }, [refreshConfig]);
 
   // Verify payment when returning from Stripe checkout.
   const runVerify = useCallback(
@@ -170,31 +188,35 @@ export default function ResumeStudio() {
   );
 
   useEffect(() => {
-    if (!draft || !token || !sessionId || checkoutFlag !== 'success') return;
+    if (!paidMode || !draft || !token || !sessionId || checkoutFlag !== 'success') return;
     if (draft.paid) return;
     if (verifiedOnce.current) return;
     verifiedOnce.current = true;
     void runVerify();
-  }, [draft, token, sessionId, checkoutFlag, runVerify]);
+  }, [draft, token, sessionId, checkoutFlag, runVerify, paidMode]);
 
   // Poll once after a pending verification note appears.
   useEffect(() => {
-    if (!verifyNote || draft?.paid || !sessionId) return;
+    if (!paidMode || !verifyNote || draft?.paid || !sessionId) return;
     const timer = window.setTimeout(() => {
       void runVerify(true);
     }, 5000);
     return () => window.clearTimeout(timer);
-  }, [verifyNote, draft?.paid, sessionId, runVerify]);
+  }, [verifyNote, draft?.paid, sessionId, runVerify, paidMode]);
 
   const persist = useCallback(
     async (patch: { resume?: ResumeDoc; contact?: ContactInfo; selected_layout?: Layout | 'all' }) => {
       if (!draftId || !token) return;
       setSaveState('saving');
+      const save = saves.current.then(async () => { await saveDraft(draftId, token, patch); });
+      saves.current = save.catch(() => undefined);
       try {
-        await saveDraft(draftId, token, patch);
+        await save;
         setSaveState('saved');
+        return true;
       } catch {
         setSaveState('error');
+        return false;
       }
     },
     [draftId, token],
@@ -292,8 +314,44 @@ export default function ResumeStudio() {
     }
   };
 
+  const handleFreeExport = async () => {
+    if (!draft || !token || exporting || !demo) return;
+    const { resume: latest, contact: details } = latestRef.current;
+    if (!latest) return;
+    const key = JSON.stringify([draftId, exportLayout, latest, details]);
+    setExporting(true);
+    setExportError('');
+    try {
+      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+      if (!await persist({ resume: latest, contact: details })) {
+        throw new Error('Your changes could not be saved. Please retry before downloading.');
+      }
+      await ensureDemoBrowser();
+      if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() };
+      const blob = await exportPdf(draftId, token, exportLayout, pending.current.id);
+      pending.current = null;
+      setLastFile({ blob, layout: exportLayout, draftId });
+      triggerDownload(blob, exportLayout);
+      if (typeof BroadcastChannel === 'function') {
+        const channel = new BroadcastChannel('draftline:exports');
+        channel.postMessage('refresh');
+        channel.close();
+      }
+    } catch (error) {
+      const err = error as { data?: unknown; response?: { data?: unknown } };
+      const body = err?.response?.data ?? err?.data;
+      const detail = body instanceof Blob ? await body.text().then(JSON.parse).catch(() => null) : null;
+      setExportError(detail?.detail || errorDetail(error, 'Could not prepare your PDF. Please try again.'));
+    } finally {
+      await refreshConfig();
+      setExporting(false);
+    }
+  };
+
   const handleDownloadClick = async () => {
     if (!draft || !token) return;
+    if (demo) return handleFreeExport();
+    if (!paidMode) return refreshConfig();
     if (draft.paid) {
       await handleExport(exportLayout);
       return;
@@ -395,7 +453,10 @@ export default function ResumeStudio() {
 
   const isQuestions = draft.status === 'needs_questions';
   const hasOverflow = layouts.some((layout) => overflow[layout]);
-  const showPaid = draft.paid;
+  const showPaid = paidMode && draft.paid;
+  const exhaustedText = "You've used all 10 free downloads in this browser. Paid downloads aren't available yet.";
+  const downloadLabel = !config ? 'Checking downloads…' : !paidMode && !demo ? 'Retry download settings' : demo || showPaid ? 'Download PDF' : `Download PDF · ${config.price_display}`;
+  const busy = checkoutLoading || exporting || !config || (exhausted && !pending.current);
   const expiryText = formatExpiry(draft.expires_at);
   const ttlHours = config?.draft_ttl_hours ?? 24;
   const priceDisplay = config?.price_display ?? '$5 USD';
@@ -440,7 +501,7 @@ export default function ResumeStudio() {
           )}
         </div>
 
-        {canceledNotice && (
+        {paidMode && canceledNotice && (
           <div className="mt-5 flex items-start gap-2 rounded-xl border border-[#ecd3b6] bg-[#f9ebd6] px-4 py-3 text-[14px] text-[#8f5410]" role="status">
             <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <span className="flex-1">
@@ -453,7 +514,7 @@ export default function ResumeStudio() {
           </div>
         )}
 
-        {verifyNote && !showPaid && (
+        {paidMode && verifyNote && !showPaid && (
           <div className="mt-5 flex flex-col gap-2 rounded-xl border border-[#ecd3b6] bg-[#f9ebd6] px-4 py-3 text-[14px] text-[#8f5410] sm:flex-row sm:items-center" role="status">
             <span className="flex flex-1 items-start gap-2">
               <Clock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -550,13 +611,13 @@ export default function ResumeStudio() {
                       showPaid ? 'bg-[#e4f0e9] text-[#2f6b4f]' : 'bg-[#f3eee4] text-[#66707d]',
                     )}
                   >
-                    {showPaid ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Lock className="h-3.5 w-3.5" aria-hidden />}
-                    {showPaid ? 'Paid' : 'Preview free'}
+                    {demo ? <Download className="h-3.5 w-3.5" aria-hidden /> : showPaid ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Lock className="h-3.5 w-3.5" aria-hidden />}
+                    {demo ? 'Free demo' : showPaid ? 'Paid' : 'Preview free'}
                   </span>
                 </div>
 
                 <p className="mt-3 text-[13.5px] leading-[1.55] text-[#66707d]">
-                  {showPaid
+                  {demo ? (exhausted ? exhaustedText : 'Your first 10 PDF downloads are free. No card required.') : !paidMode ? 'Preview and editing are free.' : showPaid
                     ? 'Payment verified for this draft. Re-download any available layout, including after later edits.'
                     : `Preview and editing are free. A single one-time payment of ${priceDisplay} unlocks every available layout for this draft, including later edits and repeat downloads.`}
                 </p>
@@ -590,7 +651,7 @@ export default function ResumeStudio() {
                   </div>
                 )}
 
-                {exportError && (
+                {exportError && (!exhausted || pending.current) && (
                   <div className="mt-4 rounded-xl border border-[#e9b9b3] bg-[#f9e2df] px-3.5 py-3 text-[13px] leading-[1.5] text-[#8f1d17]" role="alert">
                     {exportError}
                     {showPaid && (
@@ -611,11 +672,16 @@ export default function ResumeStudio() {
                   </div>
                 )}
 
+                {demo && config.remaining !== null && (
+                  <p role="status" className="mt-4 text-[13px] font-semibold text-[#315e51]">
+                    {config.remaining} of 10 remaining across drafts in this browser
+                  </p>
+                )}
                 <button
                   type="button"
                   className="btn-primary mt-5 w-full"
                   onClick={() => void handleDownloadClick()}
-                  disabled={checkoutLoading || exporting}
+                  disabled={busy}
                 >
                   {checkoutLoading ? (
                     <>
@@ -625,18 +691,23 @@ export default function ResumeStudio() {
                   ) : exporting ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                      Creating PDF…
+                      {demo ? 'Preparing your free PDF…' : 'Creating PDF…'}
                     </>
                   ) : (
                     <>
                       <Download className="h-4 w-4" aria-hidden />
-                      {showPaid ? 'Download PDF' : `Download PDF · ${priceDisplay}`}
+                      {downloadLabel}
                     </>
                   )}
                 </button>
+                {demo && lastFile?.draftId === draftId && (
+                  <button type="button" className="btn-ghost mt-2 w-full" onClick={() => triggerDownload(lastFile.blob, lastFile.layout)}>
+                    Download again
+                  </button>
+                )}
 
                 <p className="mt-2.5 text-[12px] leading-[1.5] text-[#66707d]">
-                  {showPaid
+                  {demo ? (lastFile ? 'Download again saves the last PDF without using another download.' : 'Each new PDF uses one download, even for the same draft.') : !paidMode ? (config ? 'Download settings are unavailable. Please retry.' : '') : showPaid
                     ? 'Verified payment. The PDF uses your latest saved text and selectable type.'
                     : `Test checkout via Stripe. You'll see the ${priceDisplay} amount before paying.`}
                 </p>
@@ -645,7 +716,7 @@ export default function ResumeStudio() {
                   <p className="mt-3 flex items-start gap-1.5 border-t border-line pt-3 text-[12.5px] leading-[1.5] text-[#66707d]">
                     <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                     <span>
-                      Draft and unlock are kept for {ttlHours} hours (until {expiryText}) and only in this browser —
+                      {paidMode ? 'Draft and unlock are' : 'Draft is'} kept for {ttlHours} hours (until {expiryText}) and only in this browser —
                       no cross-device recovery.
                     </span>
                   </p>
@@ -778,14 +849,15 @@ export default function ResumeStudio() {
             type="button"
             className="btn-primary w-full"
             onClick={() => void handleDownloadClick()}
-            disabled={checkoutLoading || exporting}
+            disabled={busy}
           >
             {checkoutLoading || exporting ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
             ) : (
               <Download className="h-4 w-4" aria-hidden />
             )}
-            {showPaid ? 'Download PDF' : `Download PDF · ${priceDisplay}`}
+            {demo && exporting ? 'Preparing your free PDF…' : downloadLabel}
+            {demo && !exporting && config.remaining !== null && ` · ${config.remaining} left`}
           </button>
         </div>
       )}
@@ -806,7 +878,7 @@ export default function ResumeStudio() {
               Delete this draft?
             </h2>
             <p className="mt-2 text-[14px] leading-[1.55] text-[#66707d]">
-              This removes your notes, edits, and any paid unlock for this draft. It cannot be undone.
+              {paidMode ? 'This removes your notes, edits, and any paid unlock for this draft.' : 'This removes your notes and edits for this draft.'} It cannot be undone.
             </p>
             <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <button type="button" className="btn-secondary" onClick={() => setDeleteOpen(false)} disabled={deleting}>

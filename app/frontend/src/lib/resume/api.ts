@@ -14,6 +14,8 @@ export async function fetchConfig(): Promise<ResumeConfig> {
     return response.data as ResumeConfig;
   } catch {
     return {
+      export_mode: 'unavailable',
+      remaining: null,
       price_cents: 500,
       currency: 'usd',
       price_display: '$5 USD',
@@ -104,20 +106,31 @@ export async function verifyPayment(
   return response.data;
 }
 
+export async function ensureDemoBrowser() {
+  const initialize = async () => {
+    await client.apiCall.invoke({url: '/api/v1/resume/demo-session', method: 'POST', data: {}});
+  };
+  // Serialize first-use cookie issuance across new tabs on the same origin.
+  if (navigator.locks) await navigator.locks.request('draftline:demo-init', initialize);
+  else await initialize();
+}
+
 export async function exportPdf(
   draftId: number,
   token: string,
   layout: Layout,
+  exportId?: string,
 ): Promise<Blob> {
   const response = await client.apiCall.invoke({
     url: '/api/v1/resume/export',
     method: 'POST',
-    data: { draft_id: draftId, access_token: token, layout },
+    data: { draft_id: draftId, access_token: token, layout, export_id: exportId },
     options: { timeout: 60_000, responseType: 'blob' },
   });
   const data = response.data;
-  if (data instanceof Blob) return data;
-  return new Blob([data], { type: 'application/pdf' });
+  const file = data instanceof Blob ? data : new Blob([data], { type: 'application/pdf' });
+  if (await file.slice(0, 5).text() !== '%PDF-') throw new Error('No valid PDF was received. Please retry.');
+  return file;
 }
 
 export function extractBlobErrorDetail(data: unknown, fallback: string): string {

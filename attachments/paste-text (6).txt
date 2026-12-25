@@ -1,0 +1,42 @@
+# V7 — Offer ten free résumé PDF downloads without Stripe
+
+Update the existing Draftline Atoms project in place. The owner cannot configure Stripe yet. Add an explicitly enabled **free demo mode** so visitors can export real PDFs without a Stripe account, card, payment, or external redirect. Preserve the homepage, sample gallery, example rotation, AI generation, draft editing, and existing PDF renderer. Keep the Stripe integration available for future use, but inactive in this mode. Test in Preview and do not publish automatically.
+
+## 1. Replace the active checkout step with a Draftline free-export step
+
+- When free demo mode is enabled, show **“Your first 10 PDF downloads are free. No card required.”** near the existing download button. Also show the server-reported number remaining when available. The 10 downloads are shared across drafts for the same browser; do not describe this as a verified per-person allowance.
+- When the visitor clicks **Download PDF**, save any pending edits, then show a brief in-app **“Preparing your free PDF…”** state while the file is generated. Download the actual PDF automatically in the same flow and leave the editor open. If the browser blocks the automatic download, offer a **Download again** action for the same successful export. Do not add a second confirmation click or an artificial delay.
+- This is a Draftline screen, not a mock Stripe checkout. Do not display Stripe branding, request a card, navigate to Stripe, show a fake receipt, or claim that a payment succeeded. While free demo mode is active, update any existing homepage or editor copy that says PDF export is paid. If the limit runs out, say **“You've used all 10 free downloads in this browser. Paid downloads aren't available yet.”** Keep previewing and editing available.
+
+## 2. Grant free exports on the backend, not by faking payment
+
+- Use an explicit, server-controlled setting such as `RESUME_EXPORT_MODE=free_demo`. Expose the mode and remaining allowance to the existing frontend. Do not accept a browser flag as authority. When disabled, leave the current payment-gated behavior unchanged.
+- In free demo mode, authorize requests through the existing server-side PDF export flow. Keep the current draft access token, expiry, allowed-layout checks, and one-page PDF rendering. Export the latest saved content in the chosen layout. Never set `draft.paid`, create a fictitious order, forge a Stripe success response, or accept a checkout success URL as proof of access. Do not call Stripe checkout, verification, or webhook services for this flow.
+- Store the allowance in the backend and associate it with an opaque, server-issued anonymous browser cookie so it survives reloads, applies across drafts, and works across tabs. Use a secure, same-origin cookie in the deployed HTTPS environment. Do not put personal résumé data in the cookie or use a frontend counter as the only gate. A new browser or cleared cookies can be treated as a new demo session; do not imply this is an account or identity check.
+- Count one use per successfully completed new PDF export, even if it is for the same draft. Do not count invalid requests, rendering failures, or retries of the same successful export. Guard the final allowance against simultaneous requests from multiple tabs, and return a clear quota-exhausted state if no exports remain. Never expose the PDF before the backend authorizes that export.
+
+## 3. Verify the flow in Atoms Preview
+
+- With Stripe unconfigured, use fictional notes to generate a draft. Edit it, click **Download PDF**, and verify there is no external redirect or payment call, the actual one-page PDF contains the latest edits, and the displayed allowance drops from 10 to 9.
+- Confirm the same browser can complete 10 new exports total across drafts, the 11th is blocked, and refreshing or opening a second tab does not reset the allowance. Test a PDF rendering error, retry of a successful export, and two simultaneous attempts with one free export remaining.
+- Confirm an invalid or expired draft cannot be exported, no draft was marked paid, and the editor remains usable after the allowance is exhausted. Report whether storage, server authorization, and real PDF download were verified. If backend configuration or storage cannot be added, report the blocker instead of shipping a frontend-only workaround. Leave the change in Preview for the owner.
+
+## 4. Demonstrate backend sandbox isolation with reproducible evidence
+
+Verify both boundaries separately. Use only this authorized Atoms project, disposable test browser profiles, and fictional drafts. Do not copy, alter, or migrate production data, change Production configuration, publish a revision, or charge a real card to produce this evidence.
+
+### A. Preview versus Production: database, credentials, and allowance
+
+- In **Atoms Cloud → Database**, record whether the project actually uses **Separate data for visitors** or **One database**. Confirm the Preview backend is bound to Development resources and the published backend to separate Production resources. Different URLs or browser cookies alone do not prove separation. If both deployments share a database or the server bindings cannot be checked, report **Not isolated** or **Not verified**, respectively.
+- Create one uniquely labeled fictional draft and consume one free export in **Preview only**. Verify that the marker and the associated test quota change appear in Development. Verify their absence on the Production side using authorized, read-only console access or a separately provisioned and explicitly identified staging environment. Label staging results as staging, not production proof. If Production cannot be checked without writing to it, stop and mark that check **Not verified**.
+- Check **Atoms Cloud → Keys** for environment bindings without opening or logging key values. Confirm Preview does not use Production credentials, and verify which separate Production values the published app uses. Atoms documents that a published app can fall back to a Test value if no separate Production value is set; do not count that as credential isolation. Confirm no Stripe request, payment order, or Stripe key is needed for the free demo export. Use the [Database guide](https://help.atoms.dev/en/articles/12129562-database) and [Keys and secrets guide](https://help.atoms.dev/en/articles/12129564-keys-and-secrets) to interpret workspace settings.
+
+### B. Within Preview: one browser cannot read or export another draft
+
+- In fresh browser profiles **A** and **B**, create separate synthetic drafts. Confirm each can read and export its own draft. On this project's own backend APIs, request A's draft from B using only the draft ID or B's own draft token. Confirm the server rejects unauthorized read, edit, delete, and export requests without returning notes or PDF bytes, altering A's draft, or changing either allowance. Use actual HTTP responses rather than merely checking hidden UI buttons.
+- After A uses one free download, confirm A's count is 9 and B still has 10. Refresh A and open another tab in the same profile to confirm A's count persists. Confirm an expired or deleted draft is unavailable and a rejected export consumes no quota.
+
+### C. Provide an evidence report, not an assertion
+
+- Add `docs/sandbox-isolation.md`, or return the same report in the project conversation if files cannot be added. For each check record the environment and test version, exact action, expected result, actual result and **Pass / Fail / Not verified**. Include redacted request/response status codes, fixture presence or absence, and before/after quota counts. Do not include connection strings, keys, raw tokens, cookies, actual user data, or screenshots that reveal them.
+- State which layers were demonstrated: application authorization, environment resource separation, or neither. These checks do not prove Atoms' container, host, network, or cross-tenant isolation. If infrastructure-level isolation is required, cite applicable official platform documentation or written support confirmation; otherwise mark it **Not verified**. Do not claim sandbox isolation based on a successful PDF export alone. If a required boundary fails or cannot be verified, leave release blocked and give the owner the missing evidence or configuration steps.

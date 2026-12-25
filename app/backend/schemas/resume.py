@@ -40,7 +40,11 @@ class VerifyRequest(DraftTokenRequest):
     session_id: str = Field(min_length=8, max_length=200)
 
 
+from uuid import UUID
+
+
 class ExportRequest(DraftTokenRequest):
+    export_id: Optional[UUID] = None
     layout: Layout
 
 

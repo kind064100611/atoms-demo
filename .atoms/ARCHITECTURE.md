@@ -32,6 +32,8 @@ Draft access is scoped to the originating browser session: the backend issues a 
 
 ## Data Model
 
+V7: free_demo uses private resume_rate_limits rows for a hashed anonymous browser handle and idempotent export receipts. Lock the browser row before counting; SQLite tests use BEGIN IMMEDIATE. Never grant payment entitlements. Existing Stripe flow only when demo is disabled. Single database: release blocked pending separate resource evidence.
+
 - `resume_drafts`: id, access_token_hash, notes, answers_json, resume_json, contact_json, selected_layout, available_layouts, detected_language, pending_questions_json, status, paid, paid_at, expires_at.
 - `resume_orders`: id, draft_id, stripe_session_id, amount_cents, currency, status, environment, paid_at.
 - `resume_rate_limits`: id, bucket_key (hash of IP+UA+action), action, created_at.
