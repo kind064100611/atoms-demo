@@ -18,6 +18,20 @@ export interface Project {
   records:unknown[];
 }
 export async function api<T>(path:string,data?:Record<string,unknown>):Promise<T>{
-  const response=await client.apiCall.invoke({url:'/api/v1/builder'+path,method:data?'POST':'GET',data});
-  return response.data as T;
+  try {
+    const response=await client.apiCall.invoke({url:'/api/v1/builder'+path,method:data?'POST':'GET',data});
+    return response.data as T;
+  } catch (error) {
+    const e=error as {data?:{detail?:unknown};response?:{data?:{detail?:unknown};status?:number};message?:string;status?:number};
+    const detail=e?.response?.data?.detail ?? e?.data?.detail ?? e?.message;
+    const phase=!path ? (data?'创建项目（尚未调用 AI）':'读取项目列表') : path.endsWith('/generate')?'生成或保存应用':path.endsWith('/records')?'保存记录':'加载项目';
+    const code=typeof detail==='string' ? detail.match(/\[[A-Z_]+-[a-f0-9]{12}\]/)?.[0] : undefined;
+    const status=e?.response?.status ?? e?.status;
+    console.warn('Draftline',phase,status ?? '请求失败',code ?? '');
+    if(code && typeof detail==='string') throw new Error(`${phase}：${detail}`);
+    if(status===500 || (typeof detail==='string' && /internal server error/i.test(detail))) {
+      throw new Error(`${phase}失败（服务器错误 500）。请稍后重试。`);
+    }
+    throw error;
+  }
 }

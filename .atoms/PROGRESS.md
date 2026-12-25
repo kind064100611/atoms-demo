@@ -30,6 +30,8 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 10 | Authenticated acceptance and environment evidence | Alex | blocked | Single database, no verified disposable environment |
 | 11 | 区分编辑模式、生成请求与模型拒绝原因 | Alex | done | 保留已有版本与数据 |
 | 12 | 编辑模式回归、构建和页面检查 | Alex | done | 一次性提交、拒绝提示、数据回归、构建及首页通过；登录后流程未实测 |
+| 13 | Build my app 分阶段脱敏日志与错误定位 | Alex | done | 生产日志不可见，线上根因未确认 |
+| 14 | AI 连通性、存储异常及构建回归 | Alex | done | 开发环境真实 AI 生成版本 1；临时库权限异常及模拟 AI 超时分别返回 STORE_ACCESS、AI；构建通过 |
 
 ## Progress Log
 

@@ -1,4 +1,10 @@
 import json
+import logging
+import sqlite3
+from contextvars import ContextVar
+from time import monotonic
+from fastapi import Request
+from fastapi.routing import APIRoute
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -14,14 +20,77 @@ from schemas.aihub import ChatMessage, GenTxtRequest
 from services.aihub import AIHubService
 from services.builder_rules import Definition, Operation, Strict, apply
 
-router = APIRouter(prefix='/api/v1/builder', tags=['builder'])
+logger = logging.getLogger(__name__)
+# 避免数据库驱动在 DEBUG 级别记录参数和项目正文。
+logging.getLogger('aiosqlite').setLevel(logging.WARNING)
+trace = ContextVar('builder_trace', default='local')
+stage = ContextVar('builder_stage', default='AUTH')
+
+
+class BuilderRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def traced(request: Request):
+            ref = uuid4().hex[:12]
+            token = trace.set(ref)
+            phase = stage.set('AUTH')
+            start = monotonic()
+            status = 500
+            try:
+                response = await handler(request)
+                status = response.status_code
+                response.headers['X-Builder-Trace'] = ref
+                return response
+            except HTTPException as exc:
+                status = exc.status_code
+                if status >= 500:
+                    raise HTTPException(status, f'{exc.detail} [{stage.get()}-{ref}]') from None
+                raise
+            except Exception as exc:
+                status = getattr(exc, 'status_code', 500)
+                logger.error('builder ref=%s stage=%s exception=%s', ref, stage.get(), type(exc).__name__)
+                if status < 500 or type(exc).__name__ == 'RequestValidationError':
+                    status = 422 if type(exc).__name__ == 'RequestValidationError' else status
+                    raise
+                raise HTTPException(500, f'项目请求失败，请保留诊断编号 [{stage.get()}-{ref}]') from None
+            finally:
+                logger.info('builder ref=%s method=%s route=%s stage=%s status=%s ms=%d',
+                            ref, request.method, self.path, stage.get(), status, (monotonic()-start)*1000)
+                trace.reset(token)
+                stage.reset(phase)
+        return traced
+
+
+router = APIRouter(prefix='/api/v1/builder', tags=['builder'], route_class=BuilderRoute)
 Owner = Annotated[User, Depends(get_current_user)]
 ROOT = Path.home() / '.draftline-preview'
 
 
 @asynccontextmanager
 async def store(write=False):
-    ROOT.mkdir(mode=0o700, exist_ok=True)
+    stage.set('STORE_WRITE' if write else 'STORE_READ')
+    try:
+        async with transaction(write) as db:
+            yield db
+    except (OSError, sqlite3.Error) as exc:
+        code = getattr(exc, 'sqlite_errorname', None) or getattr(exc, 'errno', None)
+        logger.error('builder ref=%s stage=%s exception=%s code=%s', trace.get(), stage.get(), type(exc).__name__, code)
+        if isinstance(exc, PermissionError) or code in (13, 30, 'SQLITE_READONLY', 'SQLITE_CANTOPEN'):
+            stage.set('STORE_ACCESS')
+            message = '服务器无法访问项目存储，请检查部署环境的存储权限。'
+        elif code in ('SQLITE_BUSY', 'SQLITE_LOCKED'):
+            stage.set('STORE_BUSY')
+            message = '项目存储繁忙，请稍后重试。'
+        else:
+            message = '项目存储暂时不可用，请稍后重试。'
+        raise HTTPException(503, message) from None
+
+
+@asynccontextmanager
+async def transaction(write):
+    if not ROOT.is_dir():
+        ROOT.mkdir(mode=0o700, exist_ok=True)
     async with aiosqlite.connect(ROOT / 'builder.sqlite3', timeout=10) as db:
         await db.execute('CREATE TABLE IF NOT EXISTS projects (owner TEXT, id TEXT, title TEXT, body TEXT, PRIMARY KEY(owner,id))')
         await db.execute('CREATE TABLE IF NOT EXISTS records (owner TEXT, project TEXT, id TEXT, body TEXT, PRIMARY KEY(owner,project,id))')
@@ -99,12 +168,19 @@ REFUSALS = {
 
 
 async def generate(previous, text):
+    stage.set('AI')
+    start = monotonic()
+    logger.info('builder ref=%s stage=AI start', trace.get())
     try:
         result = await AIHubService().gentxt(GenTxtRequest(
             model='deepseek-v4-pro', temperature=0.1, max_tokens=3500, stream=False, enable_thinking=False,
             messages=[ChatMessage(role='system', content=SYSTEM), ChatMessage(role='user', content=json.dumps(dict(current=previous, request=text)))]))
-    except Exception:
-        raise HTTPException(503, 'Runtime AI unavailable. Check the project model configuration or retry.') from None
+    except Exception as exc:
+        logger.warning('builder ref=%s stage=AI exception=%s upstream_status=%s ms=%d',
+                       trace.get(), type(exc).__name__, getattr(exc, 'status_code', None), (monotonic()-start)*1000)
+        raise HTTPException(503, '模型调用失败，请检查 AI 配置或稍后重试。') from None
+    logger.info('builder ref=%s stage=AI completed ms=%d', trace.get(), (monotonic()-start)*1000)
+    stage.set('VALIDATE')
     raw = (result.content or '').strip().removeprefix('```json').removeprefix('```').removesuffix('```').strip()
     try:
         payload = json.loads(raw)
