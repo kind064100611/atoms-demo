@@ -84,7 +84,7 @@ export default function SamplePreviewDialog({ sample, onClose, returnFocusTo }: 
                 </DialogTitle>
                 <DialogDescription className="text-[13.5px] leading-[1.5] text-[#66707d] sm:text-[14.5px]">
                   Read-only demonstration using public biography sources. Sample content never enters your
-                  draft or AI generation.
+                  draft, AI generation, or the paid download flow.
                 </DialogDescription>
               </DialogHeader>
               <button

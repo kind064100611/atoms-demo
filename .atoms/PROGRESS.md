@@ -24,9 +24,6 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 4 | Frontend: studio questions step, inline editor, checkout, export | Alex | done | 2 |
 | 5 | Lint/type-check/build validation | Alex | done | 3,4 |
 | 6 | Preview + UI verification (homepage render grade 5) | Alex | done | 5 |
-| 8 | Free demo export: server quota, idempotence, saved edits and download UI | Alex | done | 2,4 |
-| 9 | Build, read-only home Preview and local SQLite export regression | Alex | done | 8 |
-| 10 | Preview browser acceptance and environment separation evidence | Alex | blocked | Single database, no independent binding evidence |
 | 7 | Live Stripe test checkout | Alex | blocked | runtime STRIPE_SECRET_KEY is empty |
 
 ## Progress Log

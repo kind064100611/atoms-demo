@@ -24,9 +24,6 @@ async def stripe_webhook(request: Request, db: AsyncSession = Depends(get_db)):
 
     Requires STRIPE_WEBHOOK_SECRET. Without it the return-page verification flow is used instead.
     """
-    from services import resume_demo
-    if resume_demo.enabled():
-        return {"received": False, "ignored": True}
     import os
 
     secret = os.environ.get("STRIPE_WEBHOOK_SECRET")

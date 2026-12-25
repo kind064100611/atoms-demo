@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-
+from fastapi.responses import StreamingResponse
 from models.resume_drafts import ResumeDrafts
 from schemas.resume import (
     AnswerRequest,
@@ -19,8 +19,7 @@ from schemas.resume import (
     validate_contact,
     validate_resume_doc,
 )
-from services import resume_ai, resume_payment, resume_demo
-
+from services import resume_ai, resume_payment
 from services.resume_common import (
     MAX_NOTES_CHARS,
     available_layouts_for,
@@ -88,24 +87,11 @@ async def _for_draft(db: AsyncSession, body: DraftTokenRequest) -> ResumeDrafts:
     return draft
 
 
-@router.post('/demo-session')
-async def ensure_browser(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
-    if not resume_demo.enabled():
-        raise HTTPException(409, 'Free demo mode is disabled.')
-    response.headers['Cache-Control'] = 'private, no-store'
-    return {'remaining': await resume_demo.allowance(db, request, response, initialize=True)}
-
-
 @router.get("/config")
-async def get_config(request: Request, response: Response, db: AsyncSession = Depends(get_db)) -> dict:
-    response.headers['Cache-Control'] = 'private, no-store'
-    demo = resume_demo.enabled()
-    remaining = await resume_demo.allowance(db, request, response) if demo else None
+async def get_config() -> dict:
     amount = price_cents()
     currency = currency_code()
     return {
-        'export_mode': 'free_demo' if demo else 'paid',
-        'remaining': remaining,
         "price_cents": amount,
         "currency": currency,
         "price_display": format_price(amount, currency),
@@ -254,7 +240,7 @@ async def delete_draft(body: DraftTokenRequest, db: AsyncSession = Depends(get_d
     return {"deleted": True}
 
 
-@router.post("/checkout", dependencies=[Depends(resume_demo.require_paid_mode)])
+@router.post("/checkout")
 async def create_checkout(body: CheckoutRequest, request: Request, db: AsyncSession = Depends(get_db)):
     draft = await _for_draft(db, body)
     if draft.paid:
@@ -274,7 +260,7 @@ async def create_checkout(body: CheckoutRequest, request: Request, db: AsyncSess
     return {"session_id": session["session_id"], "url": session["url"], "already_paid": False}
 
 
-@router.post("/verify", dependencies=[Depends(resume_demo.require_paid_mode)])
+@router.post("/verify")
 async def verify_payment(body: VerifyRequest, db: AsyncSession = Depends(get_db)):
     draft = await _for_draft(db, body)
     if draft.paid:
@@ -290,14 +276,9 @@ async def verify_payment(body: VerifyRequest, db: AsyncSession = Depends(get_db)
 
 
 @router.post("/export")
-async def export_pdf(body: ExportRequest, request: Request, db: AsyncSession = Depends(get_db)):
-    demo = resume_demo.enabled()
-    if demo:
-        if body.export_id is None:
-            raise HTTPException(422, 'A valid export identifier is required.')
-        browser = await resume_demo.lock_browser(db, request)
+async def export_pdf(body: ExportRequest, db: AsyncSession = Depends(get_db)):
     draft = await _for_draft(db, body)
-    if not demo and not draft.paid:
+    if not draft.paid:
         raise HTTPException(status_code=402, detail="Payment is required to download the PDF")
     layouts = resolve_layouts(draft)
     if body.layout not in layouts:
@@ -306,8 +287,6 @@ async def export_pdf(body: ExportRequest, request: Request, db: AsyncSession = D
     if not resume:
         raise HTTPException(status_code=409, detail="No résumé content to export yet")
     contact = parse_json_field(draft.contact_json, {})
-    if demo:
-        entry, remaining = await resume_demo.authorize(db, browser, body.export_id, draft.id, body.layout, resume, contact)
     try:
         pdf_bytes = render_pdf(resume, contact, body.layout)
     except PdfOverflowError:
@@ -317,13 +296,13 @@ async def export_pdf(body: ExportRequest, request: Request, db: AsyncSession = D
         )
     except Exception:
         logger.exception("PDF rendering failed for draft %s", draft.id)
-        raise HTTPException(status_code=500, detail='Could not create the PDF. Please retry.')
+        raise HTTPException(status_code=500, detail="Could not create the PDF. You have not been charged again — please retry.")
 
     name = (resume.get("name") or "resume").strip()
-    safe_name = ''.join(ch for ch in name if ch.isascii() and (ch.isalnum() or ch in ' -_')).strip().replace(' ', '-') or 'resume'
+    safe_name = "".join(ch for ch in name if ch.isalnum() or ch in (" ", "-", "_")).strip().replace(" ", "-") or "resume"
     filename = f"{safe_name}-resume-{body.layout}.pdf"
-    response = Response(
-        content=pdf_bytes,
+    return StreamingResponse(
+        iter([pdf_bytes]),
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
@@ -331,11 +310,3 @@ async def export_pdf(body: ExportRequest, request: Request, db: AsyncSession = D
             "Cache-Control": "no-store",
         },
     )
-    if demo:
-        if is_expired(draft):
-            raise HTTPException(410, 'This draft has expired')
-        if entry is not None:
-            db.add(entry)
-        await db.commit()
-        response.headers['X-Downloads-Remaining'] = str(remaining)
-    return response
