@@ -1,36 +1,32 @@
-# Atoms V1：每次 Web App 运行都使用后端任务级沙箱
+# Atoms V1: One Dedicated Backend Sandbox per Generated App
 
-在现有 Atoms 项目上实施，不创建新站点。本指令替换以前关于**生成应用在哪里执行**的要求：移除客户端 iframe + QuickJS/WASM 作为生成应用的执行路径，改为每次运行都由后端启动独立、一次性的任务沙箱。保留现有首页、工作区、Agent 对话、源码查看、项目版本和授权数据接口。仅在开发/测试环境和 Atoms Preview 中验证，不发布、不更新线上站点、不迁移生产数据、不启用支付。
+Implement this in the existing Draftline Atoms project. Keep the working **Build my app** entry point, AI generation and editing flows, homepage, workspace, Code tab, project data, and résumé/PDF features. Change where newly generated apps are deployed and executed. Do not rebuild the app builder or move Draftline itself into a new sandbox.
 
-## 1. 先确认平台能力，再实施
+## 1. Isolate apps, not visits or runs
 
-先追踪当前 `/generate → 浏览器 checkStartup → /startup` 链路，确认用于**接待访客请求的已部署应用后端**能否调用一个真实的隔离执行服务。检查项目已配置的能力及官方文档；必要时列出需要向 Atoms Support 确认的问题。请区分：Atoms 开发 Agent 的容器、Atoms Cloud/FuncSea 的应用托管、Jobs 定时回调，以及本任务所需的**按运行创建、可控制出网、有限额、可销毁的执行环境**。前几项不是最后一项的证据。
+- When **Build my app** creates app A, provision a backend sandbox dedicated to A and persist the `app_id → sandbox_ref` binding. Creating app B must provision a different sandbox. Neither A nor B may share an execution environment with Draftline or with each other.
+- Reuse the same app-level sandbox binding for visits, refreshes, reopened previews, and subsequent revisions of that app. **Do not provision a sandbox per visitor, session, request, run, or build.** The infrastructure may restart or replace an underlying instance for sleep, recovery, or maintenance, but the replacement must remain dedicated to the same app and retain its authorization scope. Never fall back to Draftline's sandbox or another app's sandbox.
+- Draftline remains the control plane: it receives requirements, calls the model, stores source and revisions, coordinates deployment, and displays status and Preview. Generated app code must actually execute in the app's own backend sandbox, not in Draftline's FastAPI process or with access to Draftline's filesystem or credentials. A distinct project ID, database row, iframe, route, or URL is not a sandbox boundary.
 
-可以使用已有、经授权的独立 runner，但不要自行注册或付费接入第三方、开生产权限或让用户粘贴密钥。如果当前环境不能创建并验证任务级沙箱，报告 `Blocked`，写明缺少哪项能力、已检查什么、需要项目所有者提供什么。不启用未验证的执行路径，不回退到客户端执行，也不在主应用服务进程里执行生成代码。
+## 2. Verify that Atoms can provision a sandbox per app
 
-## 2. 每次运行的隔离边界
+Trace the existing flow: **Build my app → project creation → model generation → revision storage → Preview**. Verify whether the **deployed Draftline backend** has access to a supported API or integration that provisions a dedicated runtime for each new app and deploys later revisions to that app's runtime. Identify the supported provisioning, deployment, startup, status, suspension, and release operations. Confirm the documented isolation, network egress, and permission boundaries. Do not invent APIs or settings.
 
-- **执行范围：**所有通过本平台打开并运行的子 Web App 都走同一个后端沙箱机制，包括 AI 新建、修改后运行、重新打开、导入 starter，以及以交互应用形式打开的公开示例。首页、编辑器和只读 Code 查看不属于子应用运行。现有受信任的简历/PDF API 可以继续留在主服务，但只能通过已授权的窄接口使用，不能给沙箱主服务权限。若某条运行路径暂时无法迁移，明确标为不可运行，不为它保留客户端执行例外。
-- **每次运行一个沙箱：**候选版本验证和用户交互预览分别创建独立的 `run_id` 和隔离实例。同一交互会话可以复用自己的实例，结束或超时后销毁；重新运行创建新实例。不同身份、项目、版本及并行会话不能共用可写文件系统、浏览器上下文或运行状态。持久数据仅通过服务端项目数据接口保留。
-- **在后端实际执行网页：**用受信任的 runner 在沙箱内启动无头浏览器，加载该版本的 HTML/CSS/JS，执行 JavaScript，接收并处理点击、键盘、触摸和表单输入。前端 Preview 只接收远端渲染画面并转发输入（包含调整大小），不下载执行入口来本地运行生成脚本。不接受静态截图、预录演示、只跑语法解析，或只在后端跑一次 smoke test、正式 Preview 却回到客户端执行。Code 标签仍可把同一版本源码作为只读文本展示。
-- **最小权限：**runner 使用不可变的可信镜像和明确的隔离机制。沙箱默认禁止外部出网，也不能访问宿主、云元数据、主服务内部端口或其他任务；不挂载宿主目录、容器控制套接字，不注入编辑器会话、模型密钥或数据库凭据。不要只靠 CSP、浏览器选项或普通子进程来声称满足任务级隔离。设置 CPU、内存、文件空间、进程数、运行时长及空闲超时限制；失败、取消或超时后终止整个任务并清理。访客生成的代码仍限于 Web 源码，不授予 shell、任意安装依赖或外部联网权限。
-- **数据与会话权限：**由可信服务在启动时绑定身份、项目、revision、`run_id` 以及允许的动作。网页仅通过窄数据桥读写本项目数据，不自行指定身份或切换项目；候选启动验证只访问合成测试数据或只读快照，不得写正式记录。平台服务端验证每次操作的作用域；画面、输入、取消和重连接口也必须验证会话归属。公开示例不能读取私人项目或其他访客的记录。
+An Atoms editor development container, Atoms Cloud hosting for Draftline itself, or a Jobs callback does not establish this capability. Do not clone or publish another Draftline site as a substitute. You may use an isolation service already authorized for this project. If neither a native capability nor an authorized runner is available, report `Blocked`, state what you verified and what is missing, and wait for the project owner's decision. Do not sign up for paid services, grant production permissions, migrate existing data, or fall back to shared execution.
 
-## 3. 由后端决定版本是否通过验证
+## 3. Integrate with the existing Build my app flow
 
-1. 后端接收模型返回的源码包，做静态校验并暂存，计算产物摘要；绑定候选摘要、项目、来源版本和任务 ID。
-2. 后端调度一次性验证沙箱，加载**同一份产物**，执行真实启动检查。失败或超时，保留上一个已保存版本和数据；不要创建成功状态。
-3. 只有可信 runner 返回、且与该任务及产物完全匹配的结果，才能让后端推进当前版本。移除 `/startup` 用客户端 `started` 布尔值推进版本的逻辑。前端只读取真实任务状态；`Preview loaded` 只表示显示状态，不是功能通过证据。
-4. 交互 Preview 启动自己的后端沙箱并加载已保存的同一版本。源码校验、远端运行和功能测试分别记状态；不要把其中一项冒充其他项。记录 `run_id`、版本、产物摘要、退出原因和脱敏诊断；不记录用户业务数据、凭据或会话令牌。
+1. **Provision idempotently and persist the binding.** Provision on the server using `app_id` as the idempotency key. Retrying the same creation must not allocate a second sandbox for that app. Resolve `sandbox_ref` on the server; do not accept a sandbox reference from the client. If provisioning fails, keep the project and its requirements, report the actual failure, and do not borrow another sandbox.
+2. **Verify the exact revision in the app's sandbox.** Validate and stage the model output, compute its artifact digest, and send that artifact to the app's sandbox. A trusted backend runner must start the candidate in that sandbox and return the `app_id`, sandbox identifier, revision, artifact digest, and check result. Promote only a candidate with a matching successful runner result. On failure, retain the last working revision and its data. A client-submitted `started: true` must no longer be sufficient to promote a revision.
+3. **Connect Preview to the running app.** The workspace Preview must connect to the app's own access-controlled runtime endpoint. Code must show the same deployed revision. If the generated artifact remains HTML, CSS, and JavaScript, a headless browser running inside the app's sandbox can execute it and provide an interactive preview; an equivalent platform-supported app runtime is acceptable. Do not execute generated scripts in the Draftline page or count static hosting at a new URL as backend execution. Draftline itself and the existing built-in showcases are outside the scope of this migration.
+4. **Enforce least privilege.** Isolate app processes, writable files, runtime state, and permissions. Do not expose Draftline sessions, model keys, database credentials, or host privileges to child apps. Restrict outbound network access by default and expose required resources only through trusted, app-scoped interfaces. Enforce resource limits and preserve existing authorization for user data. Different users of the same app must still have separate private data and sessions; they do not need separate app sandboxes.
 
-## 4. 必须提供的验收证据
+## 4. Acceptance tests: prove isolation per app, not per visit
 
-使用隔离的测试资源、虚构数据和可丢弃账号。只对授权项目或测试夹具执行检查。每项报告环境、版本、`run_id`、预期、实际结果及 `Pass / Fail / Not verified`。写入 `docs/backend-task-sandbox.md`（或沿用项目现有的验收文档），不覆盖历史结果。
+Use only development or test environments, authorized projects, and synthetic data. For each check, report the environment, `app_id`, redacted `sandbox_ref`, revision, artifact digest, expected result, and observed result. Mark it `Pass`, `Fail`, or `Not verified`.
 
-1. **后端运行：**不用打开任何客户端 Preview，用授权测试请求提交一个候选。记录 runner 启动、加载的产物摘要、无头浏览器里真实执行的结果以及退出后的销毁证据。仅有部署成功或 HTTP 200 不算通过。
-2. **交互与持久化：**从空项目生成一个未预置的数据工具，例如“设备借还登记：同一设备未归还前不能再次借出”。在远端 Preview 创建记录、重复尝试借出、归还；再发一条需求添加归还时的状态字段。检查新版本在远端运行、旧数据保留；关闭并重开，用新的 `run_id` 验证数据来自该项目。至少再用一个未预置的小游戏验证实时输入与画面变化。核对 Code 显示的版本与 runner 摘要一致。
-3. **版本不能被客户端绕过：**让一个静态检查能通过、但启动时抛错的合成候选在沙箱里失败。验证上一版仍可用；验证手工提交 `started: true`、旧任务结果或不匹配的产物结果都不能推进版本。
-4. **隔离与清理：**并行启动同一账号的两个项目及另一账号的一个项目，核对正常同项目操作成功、跨项目/跨账号的数据、画面和输入操作被拒绝，目标记录不变。用受控测试目标验证出网被拒绝；用合成标记验证任务间看不到彼此的临时文件。验证显式关闭、超时及小规模超限都能终止并回收实例，且不影响另一个正常任务。核对沙箱看不到主服务凭据和受保护资源。
-5. **没有偷偷走旧路径：**检查新建、修改、重开、starter 和公开交互示例的实际执行路由。确认生成 JavaScript 只在后端沙箱中运行；禁用 runner 时，界面清楚报阻塞，不启用浏览器 QuickJS、直接执行生成脚本或用预置应用冒充成功。
+- **One builder, two apps, two sandboxes.** Use the same Draftline **Build my app** flow to generate apps A and B from scratch, without built-in demos. Use provisioning and runtime records to show that A and B execute in distinct sandboxes and that neither runs in Draftline's environment. Use synthetic file markers and scoped API checks to demonstrate that A cannot access B's or Draftline's files, data, or privileges, while authorized operations within A still work. Two different URLs do not satisfy this test.
+- **Reopening and editing reuse the binding.** Refresh A, close and reopen it, then request and deploy an edit. Verify that A remains bound to its own sandbox instead of provisioning one per visit or revision. Verify that B is unaffected, A's data is retained, and the revision executed by the runner matches the revision shown in Code.
+- **Failures do not cross the isolation boundary.** Simulate a candidate startup failure and a sandbox provisioning failure. Verify that no failing candidate is promoted and no generated code falls back to Draftline's sandbox, B's sandbox, or client-side execution. Verify that a client-submitted `started: true` cannot bypass runner verification.
 
-最后列出改动和复现步骤，区分已验证、失败和未验证的项目。若能力不足，停在阻塞报告；不要发布，也不要宣称沙箱验收通过。
+Report the changes, reproduction steps, and evidence. If Atoms lacks a required capability, name the missing API or resource and report the blocker rather than claiming success. Verify only in Atoms Preview or a test environment. Do not publish, update the live site, or change payment settings.
