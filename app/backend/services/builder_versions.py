@@ -4,6 +4,7 @@ import json
 import re
 import esprima
 from fastapi import HTTPException
+from services.builder_layout import layout
 
 
 FILES = {'app.js', 'styles.css', 'index.html'}
@@ -53,6 +54,8 @@ def syntax(js):
 
 def validate_change(previous, files, framework, repair):
     tree = syntax(files['app.js'])
+    if framework == 'vanilla' and any(t.type=='Identifier' and t.value in ('React','ReactDOM') for t in esprima.tokenize(files['app.js'])):
+        raise ValueError('Vanilla mode requires plain JavaScript without React APIs')
     if framework == 'react':
         calls = set()
         aliases = set()
@@ -84,7 +87,5 @@ def validate_change(previous, files, framework, repair):
     if not previous or set(previous.get('files', {})) != FILES:
         return
     old = previous['files']
-    def layout(source):
-        return [re.sub(r'\s+', '', re.sub(r'/\*.*?\*/|<!--.*?-->', '', source[name], flags=re.S)) for name in ('index.html','styles.css')]
-    if old == files or (syntax(old['app.js']) == tree and (repair or layout(old) == layout(files))):
+    if old == files or (syntax(old['app.js']) == tree and layout(old) == layout(files)):
         raise ValueError('Source unchanged. Retest the action or specify the failing step and expected behavior')

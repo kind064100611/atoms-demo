@@ -123,8 +123,23 @@ async function game(){
  }
  if(!live)await send('Keep board',2);console.log('React 16 cells, no-op, merge, spawn, movement, restart passed');
 }
+async function htmlRepair(){
+ const broken=await send('Broken HTML',1),n=logs.length;
+ await frame().locator('#task').fill('only-html');await frame().getByText('Add').click();await p.waitForTimeout(200);assert.equal(logs.length,n);
+ const fixed=await send('Fix button',2);assert.equal(fixed.files['app.js'],broken.files['app.js']);assert.equal(fixed.files['index.html'],broken.files['index.html'].replace('type="button"','type="submit"'));
+ assert.equal((await add('only-html')).length,1);console.log('01 HTML only: zero → one write');
+}
+async function mountCheck(){
+ const good=await send('Use React',1);await frame().getByText('Count 0').click();await frame().getByText('Count 1').waitFor();
+ const response=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/startup'));
+ await p.getByLabel('Agent request').fill('Blank control');await p.locator('form button').click();
+ const result=await response,body=await result.json();console.log('04 blank started:',result.request().postDataJSON().started,'revision',body.revision);
+ assert.equal(result.request().postDataJSON().started,false);assert.equal(body.revision,1);assert.deepEqual(body.files,good.files);assert.match(body.messages.at(-1).error,/React/);await frame().getByText('Count 1').waitFor();
+ const second=await send('Change label',2);assert.equal(second.artifact.framework,'react');await frame().getByText('Total 0').waitFor();
+ const plain=await send('Switch to vanilla JS without React',3);assert.equal(plain.artifact.framework,'vanilla');await code(plain.files);assert.equal((await add('plain')).length,1);
+}
 try{
  console.log(browser.version(),kind);let errors=0;
- for(const test of [todo,repair,game])try{await test()}catch(e){errors++;console.error(test.name,String(e.stack).slice(0,680),(await p?.locator('.issue').allTextContents())?.join().slice(0,160))}
+ for(const test of [todo,repair,game,...(live?[]:[htmlRepair,mountCheck])])try{await test()}catch(e){errors++;console.error(test.name,String(e.stack).slice(0,680),(await p?.locator('.issue').allTextContents())?.join().slice(0,160))}
  assert.equal(errors,0);
 }finally{await browser.close()}

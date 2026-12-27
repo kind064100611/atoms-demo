@@ -26,6 +26,8 @@ Draft access is scoped to the originating browser session: the backend issues a 
 
 ## Module Design
 
+- V3: Plan and generation resolve framework intent and clarification reports server-side. Parent revisions derive active requirements separately from visible history. Restore interrupts expired jobs under lock. React readiness requires output in the restricted root within three seconds. HTML and CSS use parsed comparisons alongside the JS AST.
+
 - Generated projects: immutable author files plus framework and digest of the deterministic VM artifact. Trusted esbuild bundles a pinned React reconciler as QuickJS guest data; no new frame privileges. History keys bind owner-loaded project, revision and digest. Restore appends and leaves business rows intact. Exports package the restricted launcher with empty memory storage. Test-only loopback API uses disposable SQLite, never shared tables.
 
 - V4: Ready/clarification/blocked decisions use project-local context; validation stages a bundle outside active versions. The trusted browser checks isolated startup without a write bridge and reports the result to the owner/job/revision-scoped promotion endpoint. This acknowledgment is not remote attestation or a feature test.

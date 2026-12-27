@@ -191,9 +191,35 @@ export async function run(files, records, port) {
   execute(`(${install.toString()})(__host,${JSON.stringify(records)})`);
   execute(`if ([typeof fetch,typeof XMLHttpRequest,typeof WebSocket,typeof parent,typeof top,typeof navigator,typeof location,typeof Worker,typeof postMessage,typeof process,typeof require,typeof __host,typeof WebTransport,typeof RTCPeerConnection].some(t=>t!=='undefined'))throw Error('Unexpected capability')`);
   if(stopped)return;
-  if(files.framework==='react')execute(REACT_SOURCE);
+  const reactRoot=files.framework==='react'?document.getElementById('root'):null;
+  if(files.framework==='react'){
+    if(!reactRoot)return stop('React requires a #root container.');
+    // Static markup must not count as output committed by the renderer.
+    reactRoot.replaceChildren();
+    execute(REACT_SOURCE);
+  }
   execute(files['app.js']);emit('ready');
-  if(!stopped)port.postMessage({type:'ready'});
+  if(stopped)return;
+  if(!reactRoot){port.postMessage({type:'ready'});return}
+  // The startup frame is hidden; layout boxes cannot establish visibility here.
+  function hasOutput(node){
+    if(node.nodeType===3)return Boolean(node.textContent.trim());
+    if(node.nodeType!==1||node.hidden)return false;
+    const css=getComputedStyle(node);
+    if(css.display==='none'||css.visibility==='hidden'||css.opacity==='0')return false;
+    if(['INPUT','TEXTAREA','SELECT','BUTTON','PROGRESS','CANVAS'].includes(node.tagName))return true;
+    return Array.from(node.childNodes).some(hasOutput);
+  }
+  const until=performance.now()+3000;
+  function checkMount(){
+    if(stopped)return;
+    if(reactRoot.isConnected&&hasOutput(reactRoot)){
+      port.postMessage({type:'ready',mounted:true});return;
+    }
+    if(performance.now()>=until)return stop('React did not render visible content in #root.');
+    setTimeout(checkMount,50);
+  }
+  checkMount();
 }
 
 window.addEventListener('message',event=>{

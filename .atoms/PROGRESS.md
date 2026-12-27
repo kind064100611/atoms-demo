@@ -60,6 +60,9 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 | 34 | Builder defects: controlled forms, repair feedback, genuine React, revision export and restore, CI | Alex | blocked | Product work and workflow implemented; read-only Git index blocks lock tracking |
 | 35 | Chromium regression, temporary HTTP database tests, build, model and acceptance report | Alex | done | Local deterministic and model suites, build and homepage passed; hosted sign-in and remote CI not verified; see app/docs/builder-v2-acceptance.md |
 
+| 36 | V3-01–06 reproduce on 9da2086, then fix source comparison, intent, restore, mount and context | Alex | done | All six reproduced before product changes |
+| 37 | V3 deterministic browser/HTTP and model payload tests, V2 suite, type/lint/build and report | Alex | done | All six local regressions and V2 passed; homepage visually checked; app/docs/builder-v3-acceptance.md |
+
 ## Progress Log
 
 - V6 example round: "Try an example" now loads one of 10 complete fictional sample notes (new `lib/resume/examples.ts` catalog) into the main textarea; per-session shuffled queue in sessionStorage (IDs + position only) shows all 10 once, reshuffles without repeating the previous last ID; replacing personal/edited text asks for confirmation (cancel keeps notes and does not consume an example); loads only fill the textarea (no AI, checkout, layout change or draft change) and announce the loaded example to assistive tech. Verified in Preview: 10 unique loads + 11th differs, queue persists across reload, cancel/confirm paths; AI generation from the student and two professional examples produced complete single-page drafts. Type-check, lint, build passed. Not published.

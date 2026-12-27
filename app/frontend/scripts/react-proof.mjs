@@ -16,6 +16,6 @@ try{
    f.srcdoc=doc;document.body.append(f);
  },doc);
  await p.waitForFunction(()=>events.length);
- assert.deepEqual(await p.evaluate(()=>events),[{type:'ready'}]);
+ assert.deepEqual(await p.evaluate(()=>events),[{type:'ready',mounted:true}]);
  const btn=p.frameLocator('iframe').locator('button');assert.equal(await btn.textContent(),'0');await btn.click();assert.equal(await btn.textContent(),'1');console.log(browser.version(),'QuickJS React state 0 → 1');
 }finally{await browser.close()}

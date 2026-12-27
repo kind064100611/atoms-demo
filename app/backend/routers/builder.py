@@ -23,7 +23,7 @@ from services.starter_archive import extract, TITLES
 from routers import resume as resumes
 from pydantic import ValidationError
 from time import time
-import re
+from services.builder_context import active_context, intent
 from typing import Literal
 from services.builder_versions import artifact, digest, metadata, selected
 from services.builder_rules import Operation, Strict
@@ -247,20 +247,33 @@ async def export_revision(pid: str, body: Selection, user: Owner):
         return dict(files=version['files'], artifact=artifact(version))
 
 
+def interrupt_abandoned(p, *, restoring=False):
+    last = p['messages'][-1] if p['messages'] else {}
+    state = last.get('state')
+    if state not in ('planning','planned','generating','staged'):
+        return
+    if (restoring or state in ('planning','generating')) and time()-last.get('updated',0)<240:
+        raise HTTPException(409, 'Another build is already running.')
+    p.pop('staged', None)
+    last.update(state='failed', error='The previous build was interrupted.')
+    last.setdefault('events', []).append('Build interrupted')
+
+
 @router.post('/{pid}/restore')
 async def restore(pid: str, body: Restore, user: Owner):
     async with store(True) as db:
         row, p = await load(db, user.id, pid, body.revision, lock=True)
         n, version = selected(p, body.key)
-        if n >= p['revision'] or (p['messages'] and p['messages'][-1].get('state') in ('planning','planned','generating','staged')):
-            raise HTTPException(409, 'Select an earlier revision after the build finishes.')
-        p['versions'].append(version)
+        if n >= p['revision']:
+            raise HTTPException(409, 'Select an earlier revision.')
+        interrupt_abandoned(p, restoring=True)
+        p['versions'].append({**version, 'parent_revision':n, 'restored_from':n})
         p['revision'] += 1
         p['title'] = row.title = version['title']
         note = f'Restored revision {n}. Use this source as the base, not superseded changes.'
         p['messages'].append(dict(job=str(uuid4()), request=note, state='saved', revision=p['revision'],
                                   events=['Revision saved'], files=list(version['files']), updated=time()))
-        p['requirements'] = [dict(request=note)]
+        p['requirements'], _ = active_context(p, n)
         row.body = json.dumps(p)
         return dict(**view(p), records=await records(db, user.id, pid))
 
@@ -274,10 +287,9 @@ def context_for(p, text):
     history = p['messages']
     if history and history[-1].get('state') == 'generating':
         history = history[:-1]
-    recent = [{key: turn[key] for key in ('request', 'plan', 'state', 'revision') if key in turn}
-              for turn in history[-8:]]
-    context = dict(idea=p['idea'], request=text, requirements=p.get('requirements', [])[-12:],
-                   recent=recent, revision=p['revision'], current=p['versions'][-1] if p['versions'] else None)
+    requirements, recent = active_context(p,p['revision'])
+    context = dict(idea=p['idea'], request=text, requirements=requirements[-12:],
+                   recent=recent[-8:], revision=p['revision'], current=p['versions'][-1] if p['versions'] else None)
     if p.get('starter') and p['revision'] == 1:
         context['current'] = {'title':p['title'], 'files':{k:v for k,v in context['current']['files'].items() if k in ('Demo.tsx','Index.tsx','ResumeStudio.tsx')}}
     if history and history[-1].get('state') == 'question':
@@ -318,25 +330,29 @@ async def prepare(pid: str, body: Change, user: Owner):
         row, p = await load(db, user.id, pid, body.revision, lock=True)
         history = p['messages']
         last = history[-1] if history else {}
-        if last.get('state') in ('planning','generating') and time()-last['updated'] < 240:
-            raise HTTPException(409, 'Another build is already running.')
-        if last.get('state') in ('planning','planned','generating','staged'):
-            p.pop('staged', None)
-            last.update(state='failed', error='The previous build was interrupted.')
-            last['events'].append('Build interrupted')
+        interrupt_abandoned(p)
         context = context_for(p, body.text)
-        original = context.get('clarification', {}).get('original', '')
-        framework = (context['current'] or {}).get('framework', 'vanilla')
-        if re.search(r'(?i)(?<![a-z])react(?:\.js|js)?(?![a-z])', original+' '+body.text) and not re.search(r'(?i)(no|without|not|avoid)\s+react', body.text):
-            framework = 'react'
-        context.update(framework=framework, repair=body.repair.model_dump() if body.repair else None)
-        history.append(dict(job=job, request=body.text, events=['Request received'], state='planning', updated=time(), framework=framework, repair=context['repair']))
+        answering = 'clarification' in context
+        choice = intent(body.text)
+        if answering and choice == 'preserve':
+            choice = last.get('intent',intent(context['clarification']['original']))
+        current = (context['current'] or {}).get('framework','vanilla')
+        framework = {'switch-react':'react','switch-vanilla':'vanilla'}.get(choice,current)
+        repair = body.repair.model_dump() if body.repair else None
+        if answering and 'repair' not in body.model_fields_set:
+            repair = last.get('repair')
+        context.update(framework=framework, intent=choice, repair=repair)
+        history.append(dict(job=job, request=body.text, events=['Request received'], state='planning', updated=time(), framework=framework, intent=choice, repair=repair))
         row.body = json.dumps(p)
     try:
         stage.set('PLAN')
         if p.get('starter') == 'draftline-resume':
             return await progress(user.id, pid, job, 'Blocked', state='blocked', plan=dict(outcome='blocked', reason='Generated code cannot inherit this trusted résumé service or its PDF permissions.', alternative='Edit résumé content directly in Preview.'))
-        public = await plan(context)
+        if choice == 'clarify':
+            question = '使用 React 还是原生 JavaScript？' if any('\u4e00'<=c<='\u9fff' for c in body.text) else 'Use React or vanilla JavaScript?'
+            public = dict(outcome='clarification',question=question)
+        else:
+            public = await plan(context)
         event, state = {'ready': ('Plan ready', 'planned'), 'clarification': ('Clarification needed', 'question'),
                         'blocked': ('Blocked', 'blocked')}[public['outcome']]
         return await progress(user.id, pid, job, event, plan=public, state=state,
@@ -364,7 +380,7 @@ async def revise(pid: str, body: Job, user: Owner):
         turn['events'].append('Generating source')
         row.body = json.dumps(p)
         context = context_for(p, turn['request'])
-        context.update(plan=turn['plan'], framework=turn.get('framework','vanilla'), repair=turn.get('repair'))
+        context.update(plan=turn['plan'], framework=turn.get('framework','vanilla'), intent=turn.get('intent','preserve'), repair=turn.get('repair'))
         previous = context.pop('current')
 
     async def candidate():
@@ -403,10 +419,13 @@ async def startup(pid: str, body: Startup, user: Owner):
         saved = p.pop('staged')
         if not body.started:
             turn['events'].append('Preview startup failed')
-            turn.update(state='failed', error='The candidate could not start in isolation. Check browser support or simplify the request. No revision was changed.', updated=time())
+            reason = ('React did not mount visible content in #root. Return a visible element from App and check its effects.'
+                      if saved.get('framework')=='react' else 'The candidate could not start in isolation. Check browser support or simplify the request.')
+            turn.update(state='failed', error=reason+' No revision was changed.', updated=time())
         else:
             before = p['versions'][-1].get('files', {}) if p['versions'] else {}
             changed = [name for name, value in saved['files'].items() if before.get(name) != value]
+            saved['parent_revision'] = p['revision']
             p['versions'].append(saved)
             p['revision'] += 1
             p['title'] = row.title = saved['title']

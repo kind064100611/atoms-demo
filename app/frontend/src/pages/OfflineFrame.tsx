@@ -34,7 +34,7 @@ export function checkStartup(candidate:Pick<Project,'files'|'records'|'artifact'
       try{frame.contentWindow!.postMessage({files:candidate.artifact??candidate.files,records:candidate.records},'*',[port2])}
       catch{finish(false)}
     };
-    port1.onmessage=({data})=>finish(data?.type==='ready');
+    port1.onmessage=({data})=>finish(data?.type==='ready'&&(candidate.artifact?.framework!=='react'||data.mounted===true));
     frame.onerror=()=>finish(false);
     frame.srcdoc=frameSource();
     document.body.appendChild(frame);
@@ -71,7 +71,10 @@ export default function OfflineFrame({project,onReady,onTrace}:{project:Project;
         if(frame.current)frame.current.dataset.ready='true';
         setReady(true);onReady();return;
       }
-      if(data?.type==='error'){report('runtime');setError(diagnostics.runtime);return}
+      if(data?.type==='error'){
+        report('runtime');
+        setError(!frame.current?.dataset.ready&&project.artifact?.framework==='react'?'React could not render visible content. Check App and the #root container.':diagnostics.runtime);return;
+      }
       if(data?.type==='action'){action=data.action;report('no-request');return}
       if(data?.type==='render'){report(data.rendered?'saved':'saved-no-render');return}
       if(data?.type!=='data')return;

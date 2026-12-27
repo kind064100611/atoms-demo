@@ -118,8 +118,13 @@ async def run(folder):
                 if server.started:break
                 await asyncio.sleep(.02)
             assert server.started
+            failures=[]
+            if not LIVE:
+                import builder_regressions as v3
+                captured=v3.setup(Fixture,bundle,FORM,TODO)
+                failures=await v3.checks(f'http://127.0.0.1:{sock.getsockname()[1]}',captured,bundle,FORM,TODO)
             proc=await asyncio.create_subprocess_exec('node','scripts/workspace-http.mjs',str(sock.getsockname()[1]),folder,'live' if LIVE else 'fixture',cwd='../frontend')
-            assert await proc.wait()==0
+            assert await proc.wait()==0 and not failures, failures
             if not LIVE:
                 for name in ['unchanged','formatted','React invalid']:
                     assert Fixture.counts[name]==2,Fixture.counts
