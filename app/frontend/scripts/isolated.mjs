@@ -56,6 +56,35 @@ export async function run(files, records, port) {
   for(const {name,value} of body.attrs)attribute(document.body,name,value);
   build(document.body,body.childNodes);
   document.addEventListener('submit',e=>e.preventDefault(),true);
+  for(const type of ['click','keydown'])document.addEventListener(type,e=>{
+    if(type==='keydown'&&e.key!=='Enter')return;
+    const target=e.target.closest?.('button,input');
+    if(target&&e.isTrusted)port.postMessage({type:'action',action:type==='keydown'?'Enter':target.type==='submit'?'Submit':'Click'});
+  },true);
+  // Cancel native submission. Wait for guest click/key handlers, including delegated ones.
+  const cancelled=new WeakSet();
+  let currentEvent;
+  function controlledSubmit(e){
+    const enter=e.type==='keydown';
+    const control=e.target.closest?.('input,button');
+    const form=control?.form;
+    if(!form||control.matches(':disabled'))return;
+    let submitter=control;
+    if(enter){
+      if(e.key!=='Enter'||e.isComposing||e.repeat||control.tagName!=='INPUT'||!['text','email','search','number','password','date','time'].includes(control.type))return;
+      submitter=Array.from(form.elements).find(node=>node.type==='submit');
+      if(submitter?.matches(':disabled')||(!submitter&&form.querySelectorAll('input:not([type=checkbox]):not([type=radio])').length>1))return;
+    }else if(control.type!=='submit')return;
+    e.preventDefault();
+    // A browser may run microtasks between native listeners, so use the next task.
+    setTimeout(()=>{
+      if(stopped||cancelled.has(e)||!form.isConnected||!form.checkValidity())return;
+      if(enter&&submitter){submitter.click();return}
+      form.dispatchEvent(new SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:submitter||null}));
+    },0);
+  }
+  document.addEventListener('click',controlledSubmit,true);
+  document.addEventListener('keydown',controlledSubmit,true);
   document.addEventListener('click',e=>{if(e.target.closest('button,input')===null)window.focus()});
   // 浏览器事件必须等当前虚拟机调用结束后再分发。
   let executing=false;
@@ -84,7 +113,9 @@ export async function run(files, records, port) {
       if(stopped)return;
       const touches=list=>Array.from(list||[]).slice(0,5).map(t=>({clientX:t.clientX,clientY:t.clientY,pageX:t.pageX,pageY:t.pageY}));
       if((type==='keydown'&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key)&&!['INPUT','TEXTAREA'].includes(e.target.tagName))||type==='touchmove')e.preventDefault();
+      currentEvent=e;
       emit('event',number,{type,key:e.key,code:e.code,keyCode:e.keyCode,which:e.which,shiftKey:e.shiftKey,clientX:e.clientX,clientY:e.clientY,offsetX:e.offsetX,offsetY:e.offsetY,target:id(e.target),touches:touches(e.touches),changedTouches:touches(e.changedTouches)});
+      currentEvent=undefined;
     },{passive:false});
   }
   function rpc([op,n,k,v]){
@@ -93,8 +124,17 @@ export async function run(files, records, port) {
     if(++calls>15000)throw Error('操作次数超限');
     if(op==='timer'&&timers.size<128){timers.set(n,setTimeout(()=>{timers.delete(n);emit('tick',n,performance.now())},Math.max(12,Number(k)||0)));return}
     if(op==='cancel'){clearTimeout(timers.get(n));timers.delete(n);return}
+    if(op==='mutation'){if(currentEvent)cancelled.add(currentEvent);return}
+    if(op==='prevent'){if(currentEvent){cancelled.add(currentEvent);currentEvent.preventDefault()}return}
+    if(op==='set'&&el?.nodeType===3&&k==='textContent'){el.textContent=String(v);return}
+    if(op==='insert'&&element&&tags.has(el.localName)){
+      const child=nodes.get(k),before=nodes.get(v);
+      if(before?.parentNode===el&&(child?.nodeType===3||tags.has(child?.localName)))el.insertBefore(child,before);
+      return;
+    }
     if(op==='data'){
-      if(pending!==null)throw Error('请等待上一条记录保存');
+      if(currentEvent)cancelled.add(currentEvent);
+      if(pending!==null)throw Error('Wait for the previous save.');
       pending=n;port.postMessage({type:'data',operation:k});return;
     }
     if(op==='create'&&tags.has(k))return id(document.createElement(k));
@@ -138,10 +178,20 @@ export async function run(files, records, port) {
     }catch{return vm.newString('{"error":true}')}
   });
   vm.setProp(vm.global,'__host',host);host.dispose();
-  port.onmessage=({data})=>{if(pending!==null){const current=pending;pending=null;emit('reply',current,data)}};
+  port.onmessage=({data})=>{
+    if(pending===null)return;
+    const current=pending;pending=null;
+    const observer=new MutationObserver(()=>{});
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,characterData:true});
+    emit('reply',current,data);
+    const rendered=observer.takeRecords().length>0;
+    observer.disconnect();
+    if(!data.error&&!stopped)port.postMessage({type:'render',rendered});
+  };
   execute(`(${install.toString()})(__host,${JSON.stringify(records)})`);
   execute(`if ([typeof fetch,typeof XMLHttpRequest,typeof WebSocket,typeof parent,typeof top,typeof navigator,typeof location,typeof Worker,typeof postMessage,typeof process,typeof require,typeof __host,typeof WebTransport,typeof RTCPeerConnection].some(t=>t!=='undefined'))throw Error('Unexpected capability')`);
   if(stopped)return;
+  if(files.framework==='react')execute(REACT_SOURCE);
   execute(files['app.js']);emit('ready');
   if(!stopped)port.postMessage({type:'ready'});
 }

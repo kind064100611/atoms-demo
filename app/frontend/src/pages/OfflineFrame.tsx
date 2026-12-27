@@ -17,7 +17,7 @@ function frameSource() {
 }
 
 // Run only in the same opaque, CSP-constrained VM as Preview. A candidate has no write bridge.
-export function checkStartup(candidate:Pick<Project,'files'|'records'>):Promise<boolean>{
+export function checkStartup(candidate:Pick<Project,'files'|'records'|'artifact'>):Promise<boolean>{
   return new Promise(resolve=>{
     const frame=document.createElement('iframe');
     if(!('sandbox' in frame)||!window.WebAssembly||!window.MessageChannel||!candidate.files){resolve(false);return}
@@ -31,7 +31,7 @@ export function checkStartup(candidate:Pick<Project,'files'|'records'>):Promise<
     frame.referrerPolicy='no-referrer';
     frame.allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
     frame.onload=()=>{
-      try{frame.contentWindow!.postMessage({files:candidate.files,records:candidate.records},'*',[port2])}
+      try{frame.contentWindow!.postMessage({files:candidate.artifact??candidate.files,records:candidate.records},'*',[port2])}
       catch{finish(false)}
     };
     port1.onmessage=({data})=>finish(data?.type==='ready');
@@ -41,7 +41,15 @@ export function checkStartup(candidate:Pick<Project,'files'|'records'>):Promise<
   });
 }
 
-export default function OfflineFrame({project,onReady}:{project:Project;onReady:()=>void}) {
+export {frameSource};
+export const diagnostics:Record<string,string>={
+  'no-request':'No record request observed.',validation:'Invalid record. Use flat string values.',
+  revision:'Project changed. Reload before saving.',version:'Record changed or removed. Reload before editing.',
+  saved:'Saved. Check the result in Preview.', 'saved-no-render':'Saved, but no immediate view update detected. Reopen to check.',
+  runtime:'Preview stopped. Report the last action to repair it.',unavailable:'Could not confirm the save. Reload before retrying.',cancelled:'Deletion cancelled.'
+};
+export type Trace={action:string;diagnostic:string};
+export default function OfflineFrame({project,onReady,onTrace}:{project:Project;onReady:()=>void;onTrace?:(trace:Trace)=>void}) {
   const [source]=useState(frameSource);
   const [error,setError]=useState('');
   const [ready,setReady]=useState(false);
@@ -55,24 +63,29 @@ export default function OfflineFrame({project,onReady}:{project:Project;onReady:
     if(port.current){setError('预览已停止，请重新打开项目。');return}
     const {port1,port2}=new MessageChannel();
     port.current=port1;
+    let action='Start';
+    const report=(diagnostic:string)=>onTrace?.({action,diagnostic});
+    const reject=(code:string)=>{report(code);port1.postMessage({error:diagnostics[code]})};
     port1.onmessage=async ({data})=>{
       if(data?.type==='ready'){
         if(frame.current)frame.current.dataset.ready='true';
         setReady(true);onReady();return;
       }
-      if(data?.type==='error'){setError(String(data.message));return}
+      if(data?.type==='error'){report('runtime');setError(diagnostics.runtime);return}
+      if(data?.type==='action'){action=data.action;report('no-request');return}
+      if(data?.type==='render'){report(data.rendered?'saved':'saved-no-render');return}
       if(data?.type!=='data')return;
       const parsed=operation.safeParse(data.operation);
-      if(!parsed.success){port1.postMessage({error:'记录格式错误'});return}
+      if(!parsed.success)return reject('validation');
       if(parsed.data.op==='delete'&&!window.confirm('Delete this saved record from this project?')){
-        port1.postMessage({error:'Deletion cancelled.'});return;
+        return reject('cancelled');
       }
       try{
         const rows=await api(`/${project.id}/records`,{...parsed.data,revision:project.revision});
         port1.postMessage({rows});
-      }catch{port1.postMessage({error:'保存失败，请刷新后重试。'})}
+      }catch(e){reject(e instanceof Error&&Object.prototype.hasOwnProperty.call(diagnostics,e.message)?e.message:'unavailable')}
     };
-    target.postMessage({files:project.files,records:project.records},'*',[port2]);
+    target.postMessage({files:project.artifact??project.files,records:project.records},'*',[port2]);
   }
   if(error)return <p role="alert" className="m-auto max-w-md p-5 text-center">{error}</p>;
   return <div className="relative h-full w-full">

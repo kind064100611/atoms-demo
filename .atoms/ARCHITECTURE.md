@@ -26,6 +26,8 @@ Draft access is scoped to the originating browser session: the backend issues a 
 
 ## Module Design
 
+- Generated projects: immutable author files plus framework and digest of the deterministic VM artifact. Trusted esbuild bundles a pinned React reconciler as QuickJS guest data; no new frame privileges. History keys bind owner-loaded project, revision and digest. Restore appends and leaves business rows intact. Exports package the restricted launcher with empty memory storage. Test-only loopback API uses disposable SQLite, never shared tables.
+
 - V4: Ready/clarification/blocked decisions use project-local context; validation stages a bundle outside active versions. The trusted browser checks isolated startup without a write bridge and reports the result to the owner/job/revision-scoped promotion endpoint. This acknowledgment is not remote attestation or a feature test.
 - V3: Owner-scoped plan and generation jobs persist public events and changed filenames in project history. Preview remains mounted during read-only Code viewing; VM readiness triggers the loaded event. Draftline demo builds and browser grants use distinct ledger actions; successful PDF renders consume a browser grant under a row lock, separate from paid checkout.
 | Module | Responsibility | Key Files |

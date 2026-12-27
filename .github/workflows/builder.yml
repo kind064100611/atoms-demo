@@ -1,0 +1,31 @@
+name: Builder regression
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.0
+      - run: pip install -r ../backend/requirements.txt -c ../backend/ci-constraints.txt
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec tsc -p tsconfig.app.json --noEmit && pnpm run lint && pnpm run build
+      - run: node scripts/runner-check.mjs && node scripts/code-pane-check.mjs && node scripts/react-proof.mjs
+      - run: cd ../backend && python test_builder_http.py

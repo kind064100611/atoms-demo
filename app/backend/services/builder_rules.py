@@ -82,7 +82,7 @@ class Files(Strict):
             tree = esprima.parseScript(self.js)
         except esprima.Error as exc:
             raise ValueError('Invalid ES2017 JavaScript') from exc
-        if not tree.body or not any(s in self.js for s in ('addEventListener', 'onclick', 'oninput', 'onchange', 'onkeydown', 'onsubmit')):
+        if not tree.body or not any(s in self.js for s in ('addEventListener', 'onclick', 'oninput', 'onchange', 'onkeydown', 'onsubmit', 'onClick', 'onInput', 'onChange', 'onSubmit', 'onKeyDown', 'onPointerDown')):
             raise ValueError('Missing user interaction')
         return self
 

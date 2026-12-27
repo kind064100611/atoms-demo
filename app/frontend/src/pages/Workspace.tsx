@@ -6,6 +6,8 @@ import { Brand } from './BuilderHome';
 import ToolFrame from './ToolFrame';
 import { api, submittedProject, takeSubmission, type Project, type Turn } from './builderApi';
 import { errorDetail } from '@/lib/resume/api';
+import History from './History';
+import {diagnostics,type Trace} from './OfflineFrame';
 import './workspace.css';
 
 export default function Workspace(){
@@ -67,6 +69,11 @@ function Editor({id}:{id:string}){
   const [mode,switchMode]=useState('Preview');
   const [text,setText]=useState<string>(()=>isNew?location.state?.prompt||sessionStorage.getItem('similar')||'':'');
   const [busy,setBusy]=useState(false),[error,fail]=useState('');
+  const [trace,track]=useState<Trace>();
+  const [report,reporting]=useState(false);
+  const [expected,expect]=useState(''),[actual,observe]=useState('');
+  const [retest,mark]=useState('');
+  function activate(p:Project){setProject(p);track(undefined);switchMode('Preview');fail('');reporting(false);expect('');observe('');mark('')}
   const [pending,setPending]=useState('');
   const chat=useRef<HTMLDivElement>(null);
   const turns=project?.messages??[], last=turns[turns.length-1];
@@ -84,7 +91,11 @@ function Editor({id}:{id:string}){
         const created=await api<Project>('',{text:request});sessionStorage.removeItem('similar');
         navigate(submittedProject(created.id),{replace:true});return;
       }
-      const turn=await api<Turn>(path+'/plan',{text:request,revision:p.revision});
+      const repair=report||trace&&/\b(fix|repair|broken|bug|doesn.t work)\b|修复|错误/i.test(request)?{
+        action:trace?.action||'See request',diagnostic:trace?.diagnostic||'unknown',
+        expected:expected.trim()||request.slice(0,200),actual:actual.trim()||diagnostics[trace?.diagnostic||'']||'See request'
+      }:undefined;
+      const turn=await api<Turn>(path+'/plan',{text:request,revision:p.revision,repair});
       setProject(prev=>prev&&({...prev,messages:[...prev.messages.filter(item=>item.job!==turn.job),turn]}));
       setPending('');setText('');
       if(turn.state!=='planned')return;
@@ -92,7 +103,7 @@ function Editor({id}:{id:string}){
       const candidate=await api<Pick<Project,'files'|'records'>>(path+'/generate',job);
       const started=await import('./OfflineFrame').then(m=>m.checkStartup(candidate)).catch(()=>false);
       const updated=await api<Project>(path+'/startup',{...job,started});
-      setProject(updated);
+      if(started)activate(updated);else setProject(updated);
     }catch(e){
       setText(request);fail(errorDetail(e,'Could not complete this build. Retry the request.'));
       if(p)try{setProject(await api<Project>(path))}catch{/* retain current source */}
@@ -141,6 +152,16 @@ function Editor({id}:{id:string}){
       {waiting&&<div role="status" className="text-sm text-slate-600">{last?.state==='staged'?'Checking isolated startup…':last?.state==='generating'?'Waiting for source and validation…':'Waiting for the project plan…'}</div>}
     </div>
     {!waiting&&(error||last?.error||last?.state==='planned'||last?.state==='staged'||running===false&&['planning','generating'].includes(last?.state||''))&&<div className="issue" role="alert">{error||last?.error||'Build interrupted.'} <button className="underline" onClick={()=>!project&&!isNew?window.location.reload():void send(project,text.trim()||last?.request)}>Retry</button></div>}
+    {project?.history?.length? <div className="space-y-1 px-4 pb-2 text-xs">
+      {trace&&<p role="status">{trace.action} · {diagnostics[trace.diagnostic]}</p>}
+      {last?.repair&&last.state==='saved'&&<div>{retest||`Retest needed: ${last.repair.action} — ${last.repair.expected}`}
+        {trace&&!retest&&<button className="ml-1 underline" onClick={()=>mark('Retested · confirmed by you')}>I retested successfully</button>}</div>}
+      <button className="font-semibold text-blue-800 underline" onClick={()=>reporting(!report)}>{report?'Cancel report':'Report a failed action'}</button>
+      {report&&<div>Describe the action below. Omit private data.
+        <input className="block w-full rounded border p-2" placeholder="Expected result" value={expected} maxLength={200} onChange={e=>expect(e.target.value)}/>
+        <input className="block w-full rounded border p-2" placeholder="Actual result" value={actual} maxLength={200} onChange={e=>observe(e.target.value)}/>
+      </div>}
+    </div>:null}
     <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder={question?'Answer the question above…':project?.revision?'Describe a change…':'Describe your app…'} maxLength={2000} value={text} disabled={waiting} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={waiting||!text.trim()||(!project&&!isNew)}>{question?'Send answer':project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>
-  </section><ToolFrame project={project} mode={mode} switchMode={switchMode} status={status} empty={empty} onReady={loaded}/></div>;
+  </section><ToolFrame project={project} mode={mode} switchMode={switchMode} status={status} empty={empty} onReady={loaded} onTrace={track} tools={project?.history?.length?<History key={project.revision} project={project} disabled={!!waiting} restore={activate}/>:null}/></div>;
 }

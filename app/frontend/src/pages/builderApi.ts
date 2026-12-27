@@ -12,6 +12,7 @@ export function takeSubmission(id: string) {
 }
 
 export interface Turn {
+  repair?:{action:string;expected:string;actual:string};
   job?:string; request:string; reply?:string; updated?:number;
   state?:'planning'|'planned'|'question'|'blocked'|'generating'|'staged'|'failed'|'saved';
   events?:string[]; error?:string; revision?:number; files?:string[];
@@ -25,6 +26,8 @@ export interface Project {
   starter?:'calculator'|'snake'|'draftline-resume';
   values?:Record<string,string>;
   draft?:number|null;
+  history?:{key:string;revision:number;title:string;framework:string}[];
+  artifact?:Record<string,string>;
   records:unknown[];
 }
 export async function api<T>(path:string,data?:Record<string,unknown>):Promise<T>{
@@ -38,6 +41,7 @@ export async function api<T>(path:string,data?:Record<string,unknown>):Promise<T
     const code=typeof detail==='string' ? detail.match(/\[[A-Z_]+-[a-f0-9]{12}\]/)?.[0] : undefined;
     const status=e?.response?.status ?? e?.status;
     console.warn('Draftline',phase,status ?? '请求失败',code ?? '');
+    if(path.endsWith('/records'))throw new Error(status===422?'validation':status===409?(typeof detail==='string'&&detail.includes('Record changed')?'version':'revision'):status===404?'version':'unavailable');
     if(code && typeof detail==='string') throw new Error(`${phase}：${detail}`);
     if(status===500 || (typeof detail==='string' && /internal server error/i.test(detail))) {
       throw new Error(`${phase}失败（服务器错误 500）。请稍后重试。`);

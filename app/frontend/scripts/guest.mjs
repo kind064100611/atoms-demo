@@ -29,6 +29,7 @@ export function install(host,records){
     getElementsByTagName(s){return this.querySelectorAll(s)}
     appendChild(child){rpc('append',this._id,child._id);return child}
     append(...items){items.forEach(item=>this.appendChild(item instanceof Element?item:document.createTextNode(String(item))))}
+    insertBefore(child,before){rpc('insert',this._id,child._id,before._id)}
     prepend(child){rpc('prepend',this._id,child._id)}
     removeChild(child){rpc('removeChild',this._id,child._id);return child}
     replaceChildren(...items){this.innerHTML='';this.append(...items)}
@@ -55,7 +56,12 @@ export function install(host,records){
   Object.assign(document,{body:lookup(2),documentElement:lookup(3),readyState:'complete',createElement:k=>lookup(rpc('create',0,String(k).toLowerCase())),createTextNode:k=>lookup(rpc('text',0,k)),createDocumentFragment:()=>document.createElement('div'),getElementById:k=>lookup(rpc('byId',1,String(k)))});
   function schedule(fn,ms,repeat,frame,args){const i=++seq;queue.set(i,{fn,ms,repeat,frame,args});rpc('timer',i,ms);return i}
   function cancel(i){queue.delete(i);rpc('cancel',i)}
-  function data(op,id,version,values){return new Promise((resolve,reject)=>{const i=++seq;pending.set(i,{resolve,reject});rpc('data',i,{op,id,version,values})})}
+  let tail=Promise.resolve();
+  function data(op,id,version,values){
+    rpc('mutation');
+    const send=()=>new Promise((resolve,reject)=>{const i=++seq;pending.set(i,{resolve,reject});rpc('data',i,{op,id,version,values})});
+    const result=tail.then(send);tail=result.catch(()=>{});return result;
+  }
   const memory=new Map();
   const [innerWidth,innerHeight]=rpc('size');
   Object.assign(root,{window:root,self:root,_id:0,innerWidth,innerHeight,devicePixelRatio:1,document,HTMLElement:Element,
@@ -66,7 +72,7 @@ export function install(host,records){
     draftline:{list:async()=>JSON.parse(JSON.stringify(records)),create:v=>data('create','',0,v),update:(id,version,v)=>data('update',id,version,v),delete:(id,version)=>data('delete',id,version,{})},
     __deliver:([type,i,p])=>{
       if(type==='ready'){for(const h of [...handlers.values()])if(['DOMContentLoaded','load'].includes(h.type))h.fn.call(h.el,{type:h.type,target:h.el});return}
-      if(type==='event'){const h=handlers.get(i);if(h){if(h.once)handlers.delete(i);h.fn.call(h.el,{...p,target:lookup(p.target),currentTarget:h.el,preventDefault(){},stopPropagation(){}})}return}
+      if(type==='event'){const h=handlers.get(i);if(h){if(h.once)handlers.delete(i);h.fn.call(h.el,{...p,target:lookup(p.target),currentTarget:h.el,preventDefault(){rpc('prevent')},stopPropagation(){}})}return}
       if(type==='tick'){const task=queue.get(i);if(!task)return;if(!task.repeat)queue.delete(i);task.fn(...(task.frame?[Date.now()]:task.args));if(task.repeat&&queue.has(i))rpc('timer',i,task.ms);return}
       if(type==='reply'){const job=pending.get(i);if(!job)return;pending.delete(i);if(p.error)job.reject(Error(p.error));else{records=p.rows;job.resolve(records)}}
     }

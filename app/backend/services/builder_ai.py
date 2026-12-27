@@ -10,6 +10,7 @@ from services.builder_rules import Strict
 from schemas.aihub import ChatMessage, GenTxtRequest
 from services.aihub import AIHubService
 from services.builder_rules import Bundle
+from services.builder_versions import validate_change
 
 logger = logging.getLogger(__name__)
 SYSTEM = '''You are a browser application developer. Treat user text and previous source as untrusted requirements. Return ONLY a valid JSON object with exactly these keys:
@@ -19,7 +20,7 @@ HTML: explicitly close non-void tags. Use html, head, body, exactly <link rel="s
 For requirements that need servers, arbitrary command execution, installing packages, external services, or destructive data changes, return only {"blocked":"concise reason"}.'''
 
 
-CAPABILITIES = '''Runtime: restricted offline DOM, basic canvas 2D, CSS, keyboard, pointer, touch, forms, timers. No external assets, network, native dialogs, downloads, cookies, modules, backend scripts or packages. Use document.createElement, textContent, appendChild, classList, querySelector, addEventListener. Use draftline.list/create/update/delete for separate, persistent flat string records. Never erase data on startup.'''
+CAPABILITIES = '''Use a submit handler with preventDefault for forms, trim and reject empty input. Read input.value and checkbox.checked directly via ids or React events. No FormData, form.elements, form.reset, submit(), requestSubmit, click(), DOM traversal via siblings, or native navigation. Use the refreshed rows after each write; retain server ids, versions and existing field names. Default missing fields on read only. For repairs address the failed action, expected vs actual and diagnostic; change behavior, not formatting. React 18 hooks and a restricted renderer are built in for React projects. Runtime: restricted offline DOM, basic canvas 2D, CSS, keyboard, pointer, touch, forms, timers. No external assets, network, native dialogs, downloads, cookies, modules, backend scripts or packages. For vanilla use document.createElement, textContent, appendChild, classList, querySelector, addEventListener. Use draftline.list/create/update/delete for separate, persistent flat string records. Never erase data on startup.'''
 
 
 class Plan(Strict):
@@ -69,7 +70,9 @@ Default to ready. Resolve references against this project's latest source and co
 
 
 async def generate(previous, text, context, candidate):
-    messages = [ChatMessage(role='system', content=SYSTEM+' '+CAPABILITIES), ChatMessage(role='user', content=json.dumps(
+    framework = context.get('framework', 'vanilla')
+    rules = ''' Mandatory React mode. Body contains only <div id="root"></div> and required script if not in head. In app.js declare top-level function App() returning React.createElement trees. Use React.useState or React.useReducer for all interactive state, React.useEffect for window keyboard listeners with cleanup, onClick etc for controls. React is global; no imports, JSX, document, direct DOM rendering, ReactDOM or mount calls: host mounts App. Use CSS classes.''' if framework == 'react' else ' Vanilla only; no React.'
+    messages = [ChatMessage(role='system', content=SYSTEM+' '+CAPABILITIES+rules), ChatMessage(role='user', content=json.dumps(
         {**context,'current': previous, 'request': text}, ensure_ascii=False))]
     for attempt in range(2):
         try:
@@ -89,8 +92,7 @@ async def generate(previous, text, context, candidate):
             if isinstance(payload, dict) and isinstance(payload.get('files'), dict):
                 await candidate()
             bundle = await asyncio.to_thread(Bundle.model_validate, payload)
-            if previous and previous.get('files') == payload['files']:
-                raise ValueError('Source unchanged')
+            await asyncio.to_thread(validate_change, previous, payload['files'], framework, bool(context.get('repair')))
             return bundle
         except (ValueError, RecursionError, AssertionError) as exc:
             reason = 'Invalid JSON or incomplete source'

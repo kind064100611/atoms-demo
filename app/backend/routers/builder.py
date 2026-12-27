@@ -23,6 +23,9 @@ from services.starter_archive import extract, TITLES
 from routers import resume as resumes
 from pydantic import ValidationError
 from time import time
+import re
+from typing import Literal
+from services.builder_versions import artifact, digest, metadata, selected
 from services.builder_rules import Operation, Strict
 
 logger = logging.getLogger(__name__)
@@ -87,8 +90,16 @@ class Idea(Strict):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
+class Repair(Strict):
+    action: str = Field(min_length=1, max_length=160)
+    expected: str = Field(min_length=1, max_length=200)
+    actual: str = Field(min_length=1, max_length=200)
+    diagnostic: Literal['unknown','no-request','validation','revision','version','saved','saved-no-render','runtime','unavailable','cancelled'] = 'unknown'
+
+
 class Change(Idea):
     revision: int = Field(ge=0)
+    repair: Repair | None = None
 
 
 async def load(db, owner, pid, revision=None, lock=False):
@@ -116,7 +127,8 @@ def view(p):
         return dict(**p, files=latest['files'], execution='pinned', draft=private['draft_id'] if private else None)
     p.pop('starter', None)
     p.pop('values', None)
-    return dict(**p, files=latest.get('files'), execution='isolated-vm')
+    history = [item for n, v in enumerate(versions, 1) if (item := metadata(p, n, v))]
+    return dict(**p, files=latest.get('files'), artifact=artifact(latest), history=history, execution='isolated-vm')
 
 
 @router.get('')
@@ -219,6 +231,40 @@ async def project(pid: str, user: Owner):
         return dict(**view(p), records=await records(db, user.id, pid))
 
 
+class Selection(Strict):
+    key: str = Field(max_length=130)
+
+
+class Restore(Selection):
+    revision: int = Field(ge=1)
+
+
+@router.post('/{pid}/export')
+async def export_revision(pid: str, body: Selection, user: Owner):
+    async with store() as db:
+        _, p = await load(db, user.id, pid)
+        _, version = selected(p, body.key)
+        return dict(files=version['files'], artifact=artifact(version))
+
+
+@router.post('/{pid}/restore')
+async def restore(pid: str, body: Restore, user: Owner):
+    async with store(True) as db:
+        row, p = await load(db, user.id, pid, body.revision, lock=True)
+        n, version = selected(p, body.key)
+        if n >= p['revision'] or (p['messages'] and p['messages'][-1].get('state') in ('planning','planned','generating','staged')):
+            raise HTTPException(409, 'Select an earlier revision after the build finishes.')
+        p['versions'].append(version)
+        p['revision'] += 1
+        p['title'] = row.title = version['title']
+        note = f'Restored revision {n}. Use this source as the base, not superseded changes.'
+        p['messages'].append(dict(job=str(uuid4()), request=note, state='saved', revision=p['revision'],
+                                  events=['Revision saved'], files=list(version['files']), updated=time()))
+        p['requirements'] = [dict(request=note)]
+        row.body = json.dumps(p)
+        return dict(**view(p), records=await records(db, user.id, pid))
+
+
 class Job(Strict):
     job: str = Field(min_length=36, max_length=36)
     revision: int = Field(ge=0)
@@ -279,7 +325,12 @@ async def prepare(pid: str, body: Change, user: Owner):
             last.update(state='failed', error='The previous build was interrupted.')
             last['events'].append('Build interrupted')
         context = context_for(p, body.text)
-        history.append(dict(job=job, request=body.text, events=['Request received'], state='planning', updated=time()))
+        original = context.get('clarification', {}).get('original', '')
+        framework = (context['current'] or {}).get('framework', 'vanilla')
+        if re.search(r'(?i)(?<![a-z])react(?:\.js|js)?(?![a-z])', original+' '+body.text) and not re.search(r'(?i)(no|without|not|avoid)\s+react', body.text):
+            framework = 'react'
+        context.update(framework=framework, repair=body.repair.model_dump() if body.repair else None)
+        history.append(dict(job=job, request=body.text, events=['Request received'], state='planning', updated=time(), framework=framework, repair=context['repair']))
         row.body = json.dumps(p)
     try:
         stage.set('PLAN')
@@ -313,7 +364,7 @@ async def revise(pid: str, body: Job, user: Owner):
         turn['events'].append('Generating source')
         row.body = json.dumps(p)
         context = context_for(p, turn['request'])
-        context['plan'] = turn['plan']
+        context.update(plan=turn['plan'], framework=turn.get('framework','vanilla'), repair=turn.get('repair'))
         previous = context.pop('current')
 
     async def candidate():
@@ -323,6 +374,8 @@ async def revise(pid: str, body: Job, user: Owner):
         stage.set('AI')
         spec = await generate(previous, turn['request'], context, candidate)
         saved = spec.model_dump(by_alias=True)
+        saved['framework'] = context['framework']
+        saved['digest'] = digest(saved)
         async with store(True) as db:
             row, p = await load(db, user.id, pid, body.revision, lock=True)
             turn = last_job(p, body.job)
@@ -330,7 +383,7 @@ async def revise(pid: str, body: Job, user: Owner):
             turn['events'].append('Validation passed')
             turn.update(state='staged', updated=time())
             row.body = json.dumps(p)
-            return dict(files=saved['files'], records=await records(db, user.id, pid))
+            return dict(files=saved['files'], artifact=artifact(saved), records=await records(db, user.id, pid))
     except Exception as exc:
         await failure(user.id, pid, body.job, exc)
         raise

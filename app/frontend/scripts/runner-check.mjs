@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {parseHTML} from 'linkedom';
 import {runInThisContext} from 'node:vm';
 const dom=parseHTML('<html><head></head><body></body></html>');
-Object.assign(globalThis,{window:dom.window,document:dom.document,parent:{},CSS:{escape:String}});
+Object.assign(globalThis,{window:dom.window,document:dom.document,parent:{},CSS:{escape:String},MutationObserver:dom.window.MutationObserver});
 const events=[];
 const port={postMessage:msg=>events.push(msg)};
 const files={
