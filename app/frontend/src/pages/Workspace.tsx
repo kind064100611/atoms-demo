@@ -4,7 +4,7 @@ import { ArrowRight, Folder } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Brand } from './BuilderHome';
 import ToolFrame from './ToolFrame';
-import { api, submittedProject, takeSubmission, type Project, type Turn } from './builderApi';
+import { api, submittedProject, takeSubmission, type Project, type Repair, type Turn } from './builderApi';
 import { errorDetail } from '@/lib/resume/api';
 import History from './History';
 import {diagnostics,type Trace} from './OfflineFrame';
@@ -73,7 +73,8 @@ function Editor({id}:{id:string}){
   const [report,reporting]=useState(false);
   const [expected,expect]=useState(''),[actual,observe]=useState('');
   const [retest,mark]=useState('');
-  function activate(p:Project){setProject(p);track(undefined);switchMode('Preview');fail('');reporting(false);expect('');observe('');mark('')}
+  const [edited,edit]=useState(false),[cleared,clear]=useState(false);
+  function activate(p:Project){setProject(p);track(undefined);switchMode('Preview');fail('');reporting(false);expect('');observe('');mark('');edit(false);clear(false)}
   const [pending,setPending]=useState('');
   const chat=useRef<HTMLDivElement>(null);
   const turns=project?.messages??[], last=turns[turns.length-1];
@@ -91,11 +92,16 @@ function Editor({id}:{id:string}){
         const created=await api<Project>('',{text:request});sessionStorage.removeItem('similar');
         navigate(submittedProject(created.id),{replace:true});return;
       }
-      const repair=report||trace&&/\b(fix|repair|broken|bug|doesn.t work)\b|修复|错误/i.test(request)?{
-        action:trace?.action||'See request',diagnostic:trace?.diagnostic||'unknown',
-        expected:expected.trim()||request.slice(0,200),actual:actual.trim()||diagnostics[trace?.diagnostic||'']||'See request'
-      }:undefined;
+      const answering=!!p&&p.messages.at(-1)?.state==='question';
+      let repair:Repair|null|undefined;
+      if(cleared)repair=null;
+      else if(answering){
+        if(edited)repair={action:trace?.action||'See request',diagnostic:trace?.diagnostic||'unknown',expected:expected.trim()||request.slice(0,200),actual:actual.trim()||diagnostics[trace?.diagnostic||'']||'See request'};
+      }else if(report||trace&&/\b(fix|repair|broken|bug|doesn.t work)\b|修复|错误/i.test(request)){
+        repair={action:trace?.action||'See request',diagnostic:trace?.diagnostic||'unknown',expected:expected.trim()||request.slice(0,200),actual:actual.trim()||diagnostics[trace?.diagnostic||'']||'See request'};
+      }
       const turn=await api<Turn>(path+'/plan',{text:request,revision:p.revision,repair});
+      edit(false);clear(false);
       setProject(prev=>prev&&({...prev,messages:[...prev.messages.filter(item=>item.job!==turn.job),turn]}));
       setPending('');setText('');
       if(turn.state!=='planned')return;
@@ -157,9 +163,10 @@ function Editor({id}:{id:string}){
       {last?.repair&&last.state==='saved'&&<div>{retest||`Retest needed: ${last.repair.action} — ${last.repair.expected}`}
         {trace&&!retest&&<button className="ml-1 underline" onClick={()=>mark('Retested · confirmed by you')}>I retested successfully</button>}</div>}
       <button className="font-semibold text-blue-800 underline" onClick={()=>reporting(!report)}>{report?'Cancel report':'Report a failed action'}</button>
+      {(trace||report||expected||actual)&&<button className="ml-2 underline" onClick={()=>{track(undefined);reporting(false);expect('');observe('');mark('');edit(false);clear(true)}}>Clear report</button>}
       {report&&<div>Describe the action below. Omit private data.
-        <input className="block w-full rounded border p-2" placeholder="Expected result" value={expected} maxLength={200} onChange={e=>expect(e.target.value)}/>
-        <input className="block w-full rounded border p-2" placeholder="Actual result" value={actual} maxLength={200} onChange={e=>observe(e.target.value)}/>
+        <input className="block w-full rounded border p-2" placeholder="Expected result" value={expected} maxLength={200} onChange={e=>{expect(e.target.value);edit(true);clear(false)}}/>
+        <input className="block w-full rounded border p-2" placeholder="Actual result" value={actual} maxLength={200} onChange={e=>{observe(e.target.value);edit(true);clear(false)}}/>
       </div>}
     </div>:null}
     <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder={question?'Answer the question above…':project?.revision?'Describe a change…':'Describe your app…'} maxLength={2000} value={text} disabled={waiting} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={waiting||!text.trim()||(!project&&!isNew)}>{question?'Send answer':project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>

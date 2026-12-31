@@ -23,7 +23,7 @@ from services.starter_archive import extract, TITLES
 from routers import resume as resumes
 from pydantic import ValidationError
 from time import time
-from services.builder_context import active_context, intent
+from services.builder_context import active_context, answer_intent, intent
 from typing import Literal
 from services.builder_versions import artifact, digest, metadata, selected
 from services.builder_rules import Operation, Strict
@@ -294,8 +294,9 @@ def context_for(p, text):
         context['current'] = {'title':p['title'], 'files':{k:v for k,v in context['current']['files'].items() if k in ('Demo.tsx','Index.tsx','ResumeStudio.tsx')}}
     if history and history[-1].get('state') == 'question':
         prior = history[-1]
-        context['clarification'] = dict(original=prior.get('original', prior['request']),
-                                        question=prior['plan']['question'], answer=text)
+        chain = list(prior.get('chain') or []) + [dict(question=prior.get('plan', {}).get('question', ''), answer=text)]
+        context['clarification'] = dict(original=prior.get('original', prior['request']), question=chain[-1]['question'],
+                                        answer=text, chain=chain, repair=prior.get('repair'))
     return context
 
 
@@ -335,28 +336,38 @@ async def prepare(pid: str, body: Change, user: Owner):
         answering = 'clarification' in context
         choice = intent(body.text)
         if answering and choice == 'preserve':
-            choice = last.get('intent',intent(context['clarification']['original']))
-        current = (context['current'] or {}).get('framework','vanilla')
-        framework = {'switch-react':'react','switch-vanilla':'vanilla'}.get(choice,current)
-        repair = body.repair.model_dump() if body.repair else None
-        if answering and 'repair' not in body.model_fields_set:
+            prior_choice = last.get('intent', 'preserve')
+            choice = (answer_intent(body.text) or 'clarify') if prior_choice == 'clarify' else prior_choice
+        current = (context['current'] or {}).get('framework', 'vanilla')
+        framework = {'switch-react': 'react', 'switch-vanilla': 'vanilla'}.get(choice, current)
+        if 'repair' in body.model_fields_set:
+            repair = body.repair.model_dump() if body.repair else None
+        elif answering:
             repair = last.get('repair')
+        else:
+            repair = None
+        original = context['clarification']['original'] if answering else body.text
+        chain = context['clarification']['chain'] if answering else []
         context.update(framework=framework, intent=choice, repair=repair)
-        history.append(dict(job=job, request=body.text, events=['Request received'], state='planning', updated=time(), framework=framework, intent=choice, repair=repair))
+        if answering:
+            context['clarification']['repair'] = repair
+        history.append(dict(job=job, request=body.text, events=['Request received'], state='planning', updated=time(),
+                            framework=framework, intent=choice, repair=repair, original=original, chain=chain))
         row.body = json.dumps(p)
     try:
         stage.set('PLAN')
         if p.get('starter') == 'draftline-resume':
             return await progress(user.id, pid, job, 'Blocked', state='blocked', plan=dict(outcome='blocked', reason='Generated code cannot inherit this trusted résumé service or its PDF permissions.', alternative='Edit résumé content directly in Preview.'))
         if choice == 'clarify':
-            question = '使用 React 还是原生 JavaScript？' if any('\u4e00'<=c<='\u9fff' for c in body.text) else 'Use React or vanilla JavaScript?'
-            public = dict(outcome='clarification',question=question)
+            question = ('这个项目使用 React 还是原生 JavaScript？请回复 React 或原生 JavaScript。'
+                        if any('\u4e00' <= c <= '\u9fff' for c in body.text)
+                        else 'Use React or vanilla JavaScript? Reply React or vanilla JavaScript.')
+            public = dict(outcome='clarification', question=question)
         else:
             public = await plan(context)
         event, state = {'ready': ('Plan ready', 'planned'), 'clarification': ('Clarification needed', 'question'),
                         'blocked': ('Blocked', 'blocked')}[public['outcome']]
-        return await progress(user.id, pid, job, event, plan=public, state=state,
-                              original=context.get('clarification', {}).get('original', body.text))
+        return await progress(user.id, pid, job, event, plan=public, state=state, original=original)
     except Exception as exc:
         await failure(user.id, pid, job, exc)
         raise

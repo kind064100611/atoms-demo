@@ -105,10 +105,12 @@ async def run(folder):
     # Seed just the intentionally broken starting revision, never the repair candidate.
     broken=bundle(FORM,TODO.replace('if(!text)return;', 'if(text)return;'), 'Broken')
     async with b.store(True) as db:
-        db.add(b.Project(user_id='test-a',project_key='broken',title='Broken',body=json.dumps(dict(
-            id='broken',idea='Persistent task list with Add and Enter',title='Broken',revision=1,versions=[broken],
-            messages=[dict(request='Build a task list with Add and Enter',state='saved',revision=1)]))))
-        db.add(b.Record(user_id='test-a',project_key='broken',record_key='saved-row',body=json.dumps(dict(version=1,values=dict(text='Existing',done='yes')))))
+        broken = dict(request='Build a task list with Add and Enter', state='saved', revision=1)
+        for name in ('broken', 'clarify-ui', 'clarify-clear', 'clarify-edit'):
+            db.add(b.Project(user_id='test-a', project_key=name, title=name, body=json.dumps(dict(
+                id=name, idea='Persistent task list with Add and Enter', title=name, revision=1, versions=[bundle(FORM, TODO.replace('if(!text)return;', 'if(text)return;'), 'Broken')],
+                messages=[broken]))))
+        db.add(b.Record(user_id='test-a', project_key='broken', record_key='saved-row', body=json.dumps(dict(version=1, values=dict(text='Existing', done='yes')))))
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         server=uvicorn.Server(uvicorn.Config(app,log_level='error',lifespan='off'))
@@ -118,17 +120,23 @@ async def run(folder):
                 if server.started:break
                 await asyncio.sleep(.02)
             assert server.started
-            failures=[]
+            failures=[];v4_captured=[]
             if not LIVE:
                 import builder_regressions as v3
+                import builder_v4_regressions as v4
                 captured=v3.setup(Fixture,bundle,FORM,TODO)
+                v4_captured=v4.setup(Fixture,bundle,FORM,TODO)
                 failures=await v3.checks(f'http://127.0.0.1:{sock.getsockname()[1]}',captured,bundle,FORM,TODO)
+                failures+=await v4.checks(f'http://127.0.0.1:{sock.getsockname()[1]}',v4_captured,bundle,FORM,TODO)
+                captured_len=len(captured)
             proc=await asyncio.create_subprocess_exec('node','scripts/workspace-http.mjs',str(sock.getsockname()[1]),folder,'live' if LIVE else 'fixture',cwd='../frontend')
             assert await proc.wait()==0 and not failures, failures
             if not LIVE:
                 for name in ['unchanged','formatted','React invalid']:
                     assert Fixture.counts[name]==2,Fixture.counts
-                print('Bounded generation retry checks passed')
+                after=v4.after_browser(v4_captured[captured_len:]) + v4.after_browser(captured[captured_len:])
+                assert not after, after
+                print('Bounded generation retry and V4 UI model-input checks passed')
         finally:
             server.should_exit=True
             await task

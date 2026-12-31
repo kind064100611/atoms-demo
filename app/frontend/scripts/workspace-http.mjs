@@ -18,7 +18,7 @@ const stubs={
 await build({stdin:{resolveDir:process.cwd(),loader:'tsx',contents:`import {createRoot} from 'react-dom/client';import {MemoryRouter,Routes,Route} from 'react-router-dom';import Workspace from './src/pages/Workspace';createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[location.hash.slice(1)]}><Routes><Route path="/projects/:projectId/edit" element={<Workspace/>}/><Route path="/projects" element={<Workspace/>}/></Routes></MemoryRouter>)`},jsx:'automatic',bundle:true,minify:true,outfile:tmp+'/editor.js',loader:{'.txt':'text','.css':'empty'},plugins:[{name:'fixture',setup(b){b.onResolve({filter:/.*/},args=>Object.hasOwn(stubs,args.path)?{path:args.path,namespace:'fixture'}:undefined);b.onLoad({filter:/.*/,namespace:'fixture'},a=>({contents:stubs[a.path]}))}}]});
 fs.writeFileSync(tmp+'/test.html','<style>[role=tabpanel][data-state=inactive]{display:none}iframe{width:950px;height:720px}</style><div id="root"></div><script src="editor.js"></script>');
 const browser=await chromium.launch({executablePath:chromium.executablePath()});
-let p,id,logs=[];
+let p,id,logs=[],requests=[];
 async function api(path='',data,status=200,second=false){
  const r=await fetch(base+'/api/v1/builder'+path,{method:data?'POST':'GET',headers:{'Content-Type':'application/json','X-Fixture':second?'second':'first'},body:JSON.stringify(data)});
  const result=await r.json();assert.equal(r.status,status,JSON.stringify(result.detail));return result;
@@ -29,6 +29,7 @@ const wait=async n=>{await p.locator(`iframe[data-ready][title*=" ${n} "]`).wait
 async function open(route){
  await p?.close();p=await browser.newPage();p.setDefaultTimeout(6500);p.on('pageerror',e=>console.error(e.message.slice(0,150)));p.on('dialog',d=>d.accept());
  p.on('response',async r=>{if(r.request().method()==='POST'&&r.url().endsWith('/records'))logs.push([r.status(),r.request().postDataJSON().op,await r.json()])});
+ requests=[];p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/plan'))requests.push(r.postDataJSON())});
  await p.goto(`file://${tmp}/test.html#${route}`);
 }
 async function send(text,n){
@@ -123,6 +124,79 @@ async function game(){
  }
  if(!live)await send('Keep board',2);console.log('React 16 cells, no-op, merge, spawn, movement, restart passed');
 }
+async function v4Inline(){
+ const first=await send('Separator old',1);
+ assert.equal((await frame().locator('#label').innerText()).trim(),'A B');
+ const second=await send('Separator new',2);
+ assert.equal(second.files['app.js'],first.files['app.js']);
+ assert.equal((await frame().locator('#label').innerText()).trim(),'AB');
+ const turn=await api(`/${id}/plan`,{text:'Separator indent',revision:2});
+ const rejected=await api(`/${id}/generate`,{job:turn.job,revision:2},422);
+ assert.match(rejected.detail,/Source unchanged/);
+ assert.equal((await project()).revision,2);
+ console.log('V4-01 Chromium innerText A B → AB; indentation-only still rejected');
+}
+async function v4Render(){
+ const good=await send('Use React',1);
+ await frame().getByText('Count 0').click();await frame().getByText('Count 1').waitFor();
+ const hidden=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/startup'));
+ await p.getByLabel('Agent request').fill('Hidden control');await p.locator('form button').click();
+ const hr=await hidden,hb=await hr.json();
+ assert.equal(hr.request().postDataJSON().started,false);assert.equal(hb.revision,1);assert.deepEqual(hb.files,good.files);assert.match(hb.messages.at(-1).error,/React/);
+ await frame().getByText('Count 1').click();await frame().getByText('Count 2').waitFor();
+ const tile=await send('Painted tile',2);assert.equal(tile.artifact.framework,'react');
+ const el=frame().locator('.tile');await el.waitFor();const box=await el.boundingBox();
+ assert.equal(Math.round(box.width),50);assert.equal(Math.round(box.height),50);
+ const bg=()=>el.evaluate(n=>getComputedStyle(n).backgroundColor);
+ assert.equal(await bg(),'rgb(225, 29, 72)');await el.click();assert.equal(await bg(),'rgb(22, 163, 74)');
+ assert.equal(await p.locator('iframe').getAttribute('sandbox'),'allow-scripts');
+ assert((await p.locator('iframe').getAttribute('srcdoc')).includes("form-action 'none'"));
+ await open(`/projects/${id}/edit`);await wait(2);
+ const again=frame().locator('.tile');await again.waitFor();
+ assert.equal(await again.evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(225, 29, 72)');
+ await again.click();assert.equal(await again.evaluate(n=>getComputedStyle(n).backgroundColor),'rgb(22, 163, 74)');
+ console.log('V4-03 hidden rejected; painted tile clickable before and after reopen');
+}
+async function v4Intent(){
+ await open('/projects/new/edit');
+ const plan=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/plan'));
+ await p.getByLabel('Agent request').fill('React or vanilla JS?');await p.locator('form button').click();
+ const pr=await plan,pb=await pr.json();id=pr.url().split('/api/v1/builder/')[1].split('/')[0];
+ assert.equal(pb.state,'question');assert.match(pb.plan.question,/React.*vanilla/i);await p.locator('.chat').getByText(pb.plan.question).waitFor();
+ const answerPlan=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/plan'));
+ const startup=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/startup'));
+ await p.getByLabel('Agent request').fill('React');await p.locator('form button').click();
+ const ab=await (await answerPlan).json();assert.equal(ab.state,'planned');assert.equal(ab.framework,'react');
+ const solved=await (await startup).json();assert.equal(solved.revision,1);assert.equal(solved.artifact.framework,'react');await wait(1);
+ await frame().getByText('Count 0').click();await frame().getByText('Count 1').waitFor();
+ const dessert=await send('Add vanilla ice cream to the dessert menu',2);
+ assert.equal(dessert.artifact.framework,'react');await frame().getByText('Scoop 0').click();await frame().getByText('Scoop 1').waitFor();
+ const validation=await send('Make this form react to validation errors',1);
+ assert.equal(validation.artifact.framework,'vanilla');assert.equal((await add('validation-task')).length,1);
+ const plain=await send('Use plain JavaScript without using React',1);assert.equal(plain.artifact.framework,'vanilla');
+ const zh=await send('使用 React',2);assert.equal(zh.artifact.framework,'react');await frame().getByText('Count 0').waitFor();
+ const back=await send('用原生 JavaScript，不要 React',3);assert.equal(back.artifact.framework,'vanilla');assert.equal((await add('zh')).length,1);
+ console.log('V4-02 ambiguity answered, ordinary edits keep framework, switches persisted');
+}
+async function v4Clarify(){
+ async function scenario(projectId,mode){
+  await open(`/projects/${projectId}/edit`);await wait(1);
+  await p.getByText('Report a failed action').click();let i=requests.length;
+  await p.getByLabel('Agent request').fill('Fix Add');await p.locator('form button').click();
+  await p.getByText('Which entry method?').waitFor();const first=requests[i];
+  assert.equal(first.repair.expected,'Fix Add');
+  if(mode==='edit')await p.getByPlaceholder('Expected result').fill('A saved task');
+  if(mode==='clear')await p.getByText('Clear report',{exact:true}).click();
+  i=requests.length;const startup=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/startup'));
+  await p.getByLabel('Agent request').fill('Enter');await p.locator('form button').click();
+  const res=await startup;assert.equal(res.status(),200);await wait(2);const second=requests[i];
+  if(mode==='none')assert(!Object.prototype.hasOwnProperty.call(second,'repair'));
+  if(mode==='edit'){assert.equal(second.repair.expected,'A saved task');assert.equal(second.repair.action,'See request');}
+  if(mode==='clear'){assert(Object.prototype.hasOwnProperty.call(second,'repair')&&second.repair===null);}
+ }
+ await scenario('clarify-ui','none');await scenario('clarify-edit','edit');await scenario('clarify-clear','clear');
+ console.log('V4-04 repair report kept through clarification, deliberate edit and clear sent');
+}
 async function htmlRepair(){
  const broken=await send('Broken HTML',1),n=logs.length;
  await frame().locator('#task').fill('only-html');await frame().getByText('Add').click();await p.waitForTimeout(200);assert.equal(logs.length,n);
@@ -140,6 +214,6 @@ async function mountCheck(){
 }
 try{
  console.log(browser.version(),kind);let errors=0;
- for(const test of [todo,repair,game,...(live?[]:[htmlRepair,mountCheck])])try{await test()}catch(e){errors++;console.error(test.name,String(e.stack).slice(0,680),(await p?.locator('.issue').allTextContents())?.join().slice(0,160))}
+ for(const test of [todo,repair,game,...(live?[]:[htmlRepair,mountCheck,v4Inline,v4Render,v4Intent,v4Clarify])])try{await test()}catch(e){errors++;console.error(test.name,String(e.stack).slice(0,680),(await p?.locator('.issue').allTextContents())?.join().slice(0,160))}
  assert.equal(errors,0);
 }finally{await browser.close()}

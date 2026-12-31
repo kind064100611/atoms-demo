@@ -11,8 +11,9 @@ export function takeSubmission(id: string) {
   return true;
 }
 
+export interface Repair {action:string;expected:string;actual:string;diagnostic?:string}
 export interface Turn {
-  repair?:{action:string;expected:string;actual:string};
+  repair?:Repair;
   job?:string; request:string; reply?:string; updated?:number;
   state?:'planning'|'planned'|'question'|'blocked'|'generating'|'staged'|'failed'|'saved';
   events?:string[]; error?:string; revision?:number; files?:string[];

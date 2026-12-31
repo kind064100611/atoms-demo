@@ -88,10 +88,10 @@ export async function run(files, records, port) {
   document.addEventListener('click',e=>{if(e.target.closest('button,input')===null)window.focus()});
   // 浏览器事件必须等当前虚拟机调用结束后再分发。
   let executing=false;
-  function stop(message){
+  function stop(message, code){
     if(stopped)return;
     stopped=true;timers.forEach(clearTimeout);timers.clear();
-    port.postMessage({type:'error',message:String(message).slice(0,200)});
+    port.postMessage({type:'error',message:String(message).slice(0,200),code});
   }
   function execute(source){
     if(stopped)return;
@@ -193,7 +193,7 @@ export async function run(files, records, port) {
   if(stopped)return;
   const reactRoot=files.framework==='react'?document.getElementById('root'):null;
   if(files.framework==='react'){
-    if(!reactRoot)return stop('React requires a #root container.');
+    if(!reactRoot)return stop('React requires a #root container.','react-root');
     // Static markup must not count as output committed by the renderer.
     reactRoot.replaceChildren();
     execute(REACT_SOURCE);
@@ -201,22 +201,54 @@ export async function run(files, records, port) {
   execute(files['app.js']);emit('ready');
   if(stopped)return;
   if(!reactRoot){port.postMessage({type:'ready'});return}
-  // The startup frame is hidden; layout boxes cannot establish visibility here.
-  function hasOutput(node){
-    if(node.nodeType===3)return Boolean(node.textContent.trim());
-    if(node.nodeType!==1||node.hidden)return false;
-    const css=getComputedStyle(node);
-    if(css.display==='none'||css.visibility==='hidden'||css.opacity==='0')return false;
-    if(['INPUT','TEXTAREA','SELECT','BUTTON','PROGRESS','CANVAS'].includes(node.tagName))return true;
-    return Array.from(node.childNodes).some(hasOutput);
+  // React may render a null first pass, so wait briefly for visible output.
+  // Layout comes from the probe's offscreen viewport or the visible preview.
+  function laidOut(el){
+    for(let n=el;n&&n.nodeType===1;n=n.parentElement){
+      if(n.hidden)return false;
+      const css=getComputedStyle(n);
+      if(css.display==='none'||css.visibility==='hidden'||css.visibility==='collapse'||css.contentVisibility==='hidden')return false;
+      if(parseFloat(css.opacity)===0)return false;
+    }
+    const box=el.getBoundingClientRect();
+    return box.width>0&&box.height>0&&el.getClientRects().length>0;
+  }
+  function painted(el){
+    const css=getComputedStyle(el);
+    const bg=css.backgroundColor||'';
+    if(bg&&bg!=='transparent'){
+      const m=bg.match(/rgba?\(([^)]+)\)/);
+      if(!m)return true;
+      const p=m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+      if(p.length<4||p[3]>0)return true;
+    }
+    if(css.backgroundImage&&css.backgroundImage!=='none')return true;
+    if(['Top','Right','Bottom','Left'].some(side=>parseFloat(css['border'+side+'Width'])>0))return true;
+    if(css.boxShadow&&css.boxShadow!=='none')return true;
+    return Boolean(el.ownerSVGElement)||/^(?:SVG|IMG|CANVAS|INPUT|TEXTAREA|SELECT|BUTTON|VIDEO|PICTURE|PROGRESS|METER|IFRAME|OBJECT)$/.test(el.tagName);
+  }
+  function hasVisible(node){
+    if(node.nodeType===3){
+      if(!node.textContent.trim())return false;
+      const parent=node.parentElement;
+      return Boolean(parent)&&laidOut(parent);
+    }
+    if(node.nodeType!==1||!laidOut(node))return false;
+    if(painted(node))return true;
+    return Array.from(node.childNodes).some(hasVisible);
   }
   const until=performance.now()+3000;
   function checkMount(){
     if(stopped)return;
-    if(reactRoot.isConnected&&hasOutput(reactRoot)){
+    if(reactRoot.isConnected&&hasVisible(reactRoot)){
       port.postMessage({type:'ready',mounted:true});return;
     }
-    if(performance.now()>=until)return stop('React did not render visible content in #root.');
+    if(performance.now()>=until){
+      const committed=reactRoot.childNodes.length>0||Boolean(reactRoot.textContent.trim());
+      stop(committed?'React mounted content is hidden or not visibly rendered in #root.':'React rendered no visible content in #root.',
+           committed?'react-hidden':'react-empty');
+      return;
+    }
     setTimeout(checkMount,50);
   }
   checkMount();

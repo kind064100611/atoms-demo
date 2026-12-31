@@ -26,6 +26,8 @@ Draft access is scoped to the originating browser session: the backend issues a 
 
 ## Module Design
 
+- V4: HTML markup comparison preserves inline whitespace while dropping formatting-only block indentation. Framework intent is explicit and conservative; clarifications retain a server-owned ordered chain and repair report; revision ancestry uses structured lineage metadata when present. React startup verifies ancestor visibility and painted output in a laid-out offscreen probe. Per-app backend Runner (V4-06) remains deferred/blocked pending authorized external infrastructure.
+
 - V3: Plan and generation resolve framework intent and clarification reports server-side. Parent revisions derive active requirements separately from visible history. Restore interrupts expired jobs under lock. React readiness requires output in the restricted root within three seconds. HTML and CSS use parsed comparisons alongside the JS AST.
 
 - Generated projects: immutable author files plus framework and digest of the deterministic VM artifact. Trusted esbuild bundles a pinned React reconciler as QuickJS guest data; no new frame privileges. History keys bind owner-loaded project, revision and digest. Restore appends and leaves business rows intact. Exports package the restricted launcher with empty memory storage. Test-only loopback API uses disposable SQLite, never shared tables.

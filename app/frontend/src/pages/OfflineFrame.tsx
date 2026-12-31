@@ -26,7 +26,10 @@ export function checkStartup(candidate:Pick<Project,'files'|'records'|'artifact'
     function finish(ok:boolean){
       clearTimeout(timer);port1.close();port2.close();frame.remove();resolve(ok);
     }
-    frame.hidden=true;
+    // Offscreen and non-interactive, but sized so the guest gets a real layout viewport for mount checks.
+    frame.tabIndex=-1;
+    frame.setAttribute('aria-hidden','true');
+    frame.style.cssText='position:fixed;left:-10000px;top:0;width:1024px;height:768px;border:0;opacity:0;pointer-events:none;';
     frame.sandbox.add('allow-scripts');
     frame.referrerPolicy='no-referrer';
     frame.allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
@@ -42,6 +45,10 @@ export function checkStartup(candidate:Pick<Project,'files'|'records'|'artifact'
 }
 
 export {frameSource};
+export const reactErrors:Record<string,string>={
+  'react-empty':'React rendered no visible content in #root. Check that App returns visible elements.',
+  'react-hidden':'React mounted content is hidden or has no visible size. Check #root and its ancestors.'
+};
 export const diagnostics:Record<string,string>={
   'no-request':'No record request observed.',validation:'Invalid record. Use flat string values.',
   revision:'Project changed. Reload before saving.',version:'Record changed or removed. Reload before editing.',
@@ -73,7 +80,7 @@ export default function OfflineFrame({project,onReady,onTrace}:{project:Project;
       }
       if(data?.type==='error'){
         report('runtime');
-        setError(!frame.current?.dataset.ready&&project.artifact?.framework==='react'?'React could not render visible content. Check App and the #root container.':diagnostics.runtime);return;
+        setError((data.code&&reactErrors[data.code])||(!frame.current?.dataset.ready&&project.artifact?.framework==='react'?reactErrors['react-hidden']:diagnostics.runtime));return;
       }
       if(data?.type==='action'){action=data.action;report('no-request');return}
       if(data?.type==='render'){report(data.rendered?'saved':'saved-no-render');return}
