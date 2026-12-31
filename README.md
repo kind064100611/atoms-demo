@@ -56,15 +56,15 @@ Draftline 可以根据自然语言生成 HTML、CSS 和 JavaScript，也可以�
 
 ### 运行模式
 
-- **`app-sandbox`（新项目的后端 Wasm 沙箱）**：新生成项目必须使用后端沙箱，没有关闭或回退选项。不满足部署条件时，后端拒绝创建或执行，返回 `409`；已保存源码、历史和导出仍可读取，租约仍可释放。项目生成 `index.html`、`styles.css`、`app.js`、`server.js`、`manifest.json` 五个文件。`server.js` 在 Wasmtime 49.0.0 的 Store 中由固定 QuickJS-to-Wasm 解释器执行，浏览器 Preview 负责界面并通过 `appApi.call(action, input)` 调用后端动作。
+- **`app-sandbox`（新项目的后端 Wasm 沙箱）**：新生成项目必须使用后端沙箱，没有关闭或回退选项。开发和发布使用同一套创建、生成和执行流程。项目生成 `index.html`、`styles.css`、`app.js`、`server.js`、`manifest.json` 五个文件。`server.js` 在 Wasmtime 49.0.0 的 Store 中由固定 QuickJS-to-Wasm 解释器执行，浏览器 Preview 负责界面并通过 `appApi.call(action, input)` 调用后端动作。
 - **`isolated-vm`（已有浏览器预览项目）**：已保存的三文件项目在浏览器的隔离 QuickJS 环境中执行应用代码，后端负责授权和数据读写。它不是新项目的选项，也不是后端沙箱的回退路径。内置示例继续使用固定源码包。
-- **单一活动 Store（本地已验证）**：设计上整个后端进程在任何时刻最多只持有一个生成应用的 Wasmtime Store / QuickJS 上下文，这个限制是全局的（跨 App、用户、标签页和请求），不是每个 App 一份。打开、续租、关闭由工作区的 `runtime/open`、`runtime/renew`、`runtime/close` 完成，并绑定所有者、环境、工作区会话与租约代次。排空、保留 `opening`、构造、发布和释放由同一把独占的生命周期转换锁串行化：构造期间并发的打开/探测/关闭返回 `busy`（503），构造失败会先释放已创建的 Store 再把状态清为空闲。本地回归中 `live_stores` 与 `peak_active_stores` 始终不超过 1（见 `test_builder_v7.py`）；托管部署上的全局限制仍未验证。
+- **单一活动 Store（本地已验证）**：设计上整个后端进程在任何时刻最多只持有一个生成应用的 Wasmtime Store / QuickJS 上下文，这个限制只覆盖当前进程内的 App、用户、标签页和请求。打开、续租、关闭由工作区的 `runtime/open`、`runtime/renew`、`runtime/close` 完成，并绑定所有者、项目、工作区会话与租约代次。排空、保留 `opening`、构造、发布和释放由同一把独占的生命周期转换锁串行化：构造期间并发的打开/探测/关闭返回 `busy`（503），构造失败会先释放已创建的 Store 再把状态清为空闲。本地回归中 `live_stores` 与 `peak_active_stores` 始终不超过 1（见 `test_builder_v7.py`）；托管部署上的全局限制仍未验证。
 - **租约栅栏与写入**：只有 2xx 动作结果才进入数据库比较交换（CAS）写入路径。最终租约检查与数据库提交或回滚共用同一个进程内切换锁；即使请求取消，已进入的事务也要先结清，才能切换 App。旧打开结果不能覆盖更新的租约；`runtime/close` 和 `runtime/renew` 也必须匹配所属 App。已用本地并发夹具回归验证，不代表跨进程或托管部署已经验收。
 - **工作区会话、关闭与空闲兜底**：生成和恢复沙箱候选需要真实的工作区会话；缺少或错误的会话会在排空任何活动 Store 之前被拒绝，活动租约保持可用。前端在正常导航离开时通过已认证的 API 客户端发送 `runtime/close`（不把凭据放进 URL，也不使用未认证的裸 `fetch`）；关闭请求失败或页面直接关闭时，由服务端空闲计时器兜底释放（默认 60 秒，可用 `BUILDER_SANDBOX_IDLE_SECONDS` 调整开发环境值）。这里不保证关闭请求在导航瞬间一定完成，只保证成功时立即释放、失败时有界兜底。
 - **Preview 租约状态**：沙箱 Preview 只在当前租约打开后才挂载动作桥；打开中、被其他工作区占用（busy）或租约过期时显示对应状态和重试按钮，而不是显示无法操作的预览。心跳续租使用最新一次成功的租约代次，重复重开会去重，组件卸载后迟到的租约会被立即释放。切换 Preview/Code 标签不会再次打开 Store。
 - **历史 V5 修订**：V5 修订的摘要包含当时的完整策略（`max_concurrency=4`、`queue_timeout_s=1.0`，不含 `mount`），已按真实 V5 实现独立计算并在回归中验证。这类修订的源码、历史和导出保持可读，但因运行配置不同，执行会以 `409` 明确拒绝，需要基于它生成一个通过探测的新修订（经验证的重建）后才能运行；不会改写历史摘要。
-- **隔离边界**：这是共享主机进程内的**应用级** Wasm 隔离，不是独立的操作系统、容器或 KVM，也不是每 App 一个网络端口。要求单 worker 开发后端；`WEB_CONCURRENCY=1` 本身不保证托管平台只有一个副本。部署不满足运行条件时，`runtime/close` 仍可释放已有租约。
-- **运行配置**：`ENVIRONMENT` 决定项目绑定的环境标识；同一数据库中其他环境的请求无法读取、打开或调用该环境的沙箱项目。`GET /api/v1/builder/diagnostics/runtime` 仅向符合沙箱运行条件的管理员请求返回 `live_stores`、`peak_active_stores`、`stores_created`、`stores_disposed`、`teardown_ok`、`teardown_failed`、`rejected_busy`、`rejected_stale` 等计数器。
+- **隔离边界**：这是共享主机进程内的**应用级** Wasm 隔离，不是独立的操作系统、容器或 KVM。每个进程独立持有一个槽位；多实例之间不共享 Store 或内存租约。已经打开的租约需要由持有它的实例处理，其他实例会按常规租约校验拒绝，不会接管该 Store。
+- **数据与诊断**：如需隔离开发和发布的数据，请为它们配置不同的数据库。应用按账号和项目授权，不在同一数据库内按部署名称二次分区。`GET /api/v1/builder/diagnostics/runtime` 仅向管理员返回当前进程的 `live_stores`、`peak_active_stores`、`stores_created`、`stores_disposed`、`teardown_ok`、`teardown_failed`、`rejected_busy`、`rejected_stale` 等计数器。
 
 内置示例只接受服务端预设 ID。导入时检查 ZIP 和文件摘要、路径与解压大小，前端再次校验文件后在隔离框架中加载。简历服务保留在服务端，不随 ZIP 分发。私人简历副本支持编辑简历内容，但不允许 AI 改写受信任的应用源码，以免生成代码继承简历服务和下载权限。
 
@@ -101,8 +101,6 @@ python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 |---|---|
 | `DATABASE_URL` | 开发用 PostgreSQL。需准备 `builder_projects`、`builder_records` 和简历相关表。使用 Alembic 时需单独配置迁移连接，不要对生产库运行本地迁移。 |
 | `APP_AI_BASE_URL`、`APP_AI_KEY` | 服务端 AI 接口和凭据。应用生成使用 `deepseek-v4-pro`，简历模型可通过 `RESUME_AI_MODEL` 设置。 |
-| `ENVIRONMENT` | 项目环境标识。新建或执行沙箱项目要求 `dev` 或 `development`。 |
-| `WEB_CONCURRENCY` | 沙箱运行要求 1 个 worker；未设置时按 1 检查。Lambda、生产和多 worker 部署拒绝新建生成项目。 |
 | `BUILDER_SANDBOX_IDLE_SECONDS` | 沙箱 Store 的空闲释放时间，默认 `60`。 |
 | `RESUME_DRAFT_TTL_HOURS` | 草稿有效期，默认 `24` 小时。 |
 | `STRIPE_SECRET_KEY`、`STRIPE_WEBHOOK_SECRET` | 仅用于原有独立付费流程。回调地址为 `POST /api/v1/resume/webhook`。 |

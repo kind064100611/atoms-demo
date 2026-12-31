@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime, timezone
 from contextlib import ExitStack, asynccontextmanager
 from contextvars import ContextVar
@@ -116,21 +115,7 @@ class Change(Idea):
     repair: Repair | None = None
 
 
-def environment():
-    return os.environ.get('ENVIRONMENT', 'dev') or 'dev'
-
-
-def sandbox_execution_supported():
-    """The in-process Store can run only in the supported development topology."""
-    return (os.environ.get('ENVIRONMENT', '').strip().lower() in ('dev', 'development')
-            and os.environ.get('IS_LAMBDA', '').strip().lower() not in ('1', 'true', 'yes', 'on')
-            and not os.environ.get('AWS_LAMBDA_FUNCTION_NAME')
-            and (os.environ.get('WEB_CONCURRENCY') or '1').strip() in ('', '1'))
-
-
-def require_sandbox_execution():
-    if not sandbox_execution_supported():
-        raise HTTPException(409, 'The backend sandbox requires a single-worker development backend outside Lambda. Source, history and export remain available.')
+SANDBOX_NAMESPACE = 'builder'
 
 
 @asynccontextmanager
@@ -171,7 +156,7 @@ async def remember_lease(owner, pid, session, lease):
         row, p = await load(db, owner, pid, lease['revision'], lock=True)
         if not is_sandbox_project(p):
             raise HTTPException(409, 'This project does not use the backend sandbox.')
-        fence.enter_context(SLOT.lease_fence(owner, environment(), session, pid, lease['generation'], lease['epoch']))
+        fence.enter_context(SLOT.lease_fence(owner, SANDBOX_NAMESPACE, session, pid, lease['generation'], lease['epoch']))
         runtime = binding_for(p, owner, pid)
         runtime['lease'] = lease['generation']
         runtime['lease_epoch'] = lease['epoch']
@@ -205,7 +190,7 @@ async def probe_sandbox(owner, session, source, manifest, profile):
     before = SLOT.epoch_now()
     previous = SLOT.identity()
     try:
-        return await probe_candidate(owner, session, source, manifest, profile, environment())
+        return await probe_candidate(owner, session, source, manifest, profile, SANDBOX_NAMESPACE)
     finally:
         after = SLOT.epoch_now()
         if after != before and previous is not None:
@@ -220,8 +205,6 @@ async def load(db, owner, pid, revision=None, lock=False):
     p = json.loads(row.body)
     if is_sandbox_project(p):
         runtime = p.get('runtime') if isinstance(p.get('runtime'), dict) else {}
-        if runtime.get('environment') != environment():
-            raise HTTPException(404, '未找到项目。')
         if runtime.get('owner_id') != owner or runtime.get('app_id') != pid:
             raise HTTPException(409, 'Project binding does not match this workspace.')
     if revision is not None and p['revision'] != revision:
@@ -257,7 +240,7 @@ def is_sandbox_project(p):
 def binding_for(p, owner, pid):
     runtime = p.get('runtime')
     if not isinstance(runtime, dict):
-        runtime = ensure_binding(environment(), owner, pid)
+        runtime = ensure_binding(SANDBOX_NAMESPACE, owner, pid)
         p['runtime'] = runtime
     return runtime
 
@@ -274,7 +257,7 @@ async def projects(user: Owner):
                 continue
             if is_sandbox_project(p):
                 runtime = p.get('runtime') if isinstance(p.get('runtime'), dict) else {}
-                if runtime.get('environment') != environment() or runtime.get('owner_id') != user.id or runtime.get('app_id') != k:
+                if runtime.get('owner_id') != user.id or runtime.get('app_id') != k:
                     continue
             out.append(dict(id=k, title=t))
         return out
@@ -282,10 +265,9 @@ async def projects(user: Owner):
 
 @router.post('')
 async def create(body: Idea, user: Owner):
-    require_sandbox_execution()
     p = dict(id=str(uuid4()), title=body.text[:60], idea=body.text, messages=[], revision=0, versions=[],
              execution='app-sandbox')
-    p['runtime'] = ensure_binding(environment(), user.id, p['id'])
+    p['runtime'] = ensure_binding(SANDBOX_NAMESPACE, user.id, p['id'])
     async with store(True) as db:
         db.add(Project(user_id=user.id, project_key=p['id'], title=p['title'], body=json.dumps(p)))
     return view(p)
@@ -416,7 +398,6 @@ async def restore(pid: str, body: Restore, user: Owner):
         if n >= probe_p['revision']:
             raise HTTPException(409, 'Select an earlier revision.')
         if sandbox:
-            require_sandbox_execution()
             if not is_sandbox(version.get('files')):
                 raise HTTPException(409, 'Select an earlier sandbox revision.')
             if not executable(version):
@@ -567,10 +548,8 @@ async def revise(pid: str, body: Job, user: Owner):
         if turn['state'] != 'planned':
             raise HTTPException(409, 'This plan is not awaiting generation.')
         sandbox = is_sandbox_project(p)
-        if sandbox:
-            require_sandbox_execution()
-            if not body.session:
-                raise HTTPException(422, 'A workspace session is required to probe a sandbox candidate.')
+        if sandbox and not body.session:
+            raise HTTPException(422, 'A workspace session is required to probe a sandbox candidate.')
         turn.update(state='generating', updated=time())
         turn['events'].append('Generating source')
         row.body = json.dumps(p)
@@ -630,7 +609,6 @@ async def startup(pid: str, body: Startup, user: Owner):
         sandbox = is_sandbox_project(p)
         saved = p['staged']
         if sandbox:
-            require_sandbox_execution()
             probe = saved.get('probe') or {}
             if (not body.started):
                 # Backend verdict may be valid, but the UI startup failed: keep the previous revision.
@@ -814,7 +792,6 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
         _, p = await load(db, user.id, pid)
         if not is_sandbox_project(p):
             raise HTTPException(409, 'This project does not use the backend sandbox.')
-        require_sandbox_execution()
         if not p['versions'] or not is_sandbox(p['versions'][-1].get('files')):
             raise HTTPException(409, 'Generate and activate a sandbox revision first.')
         if p['revision'] != body.revision:
@@ -836,7 +813,7 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
         records_generation = int(runtime.get('records_generation', 0))
     try:
         # Admission + execution both go through the single runtime slot; no DB lock is held.
-        result = await invoke_active(user.id, environment(), body.session, pid, revision, body.generation,
+        result = await invoke_active(user.id, SANDBOX_NAMESPACE, body.session, pid, revision, body.generation,
                                      digest(version), profile, source, manifest, body.action, body.input,
                                      snapshot, lease_epoch)
     except RunnerError as exc:
@@ -868,7 +845,7 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
             after_read = hooks.get('after_fence_read')
             if after_read is not None:
                 await after_read(pid)
-            fence.enter_context(SLOT.lease_fence(user.id, environment(), body.session, pid, body.generation, lease_epoch))
+            fence.enter_context(SLOT.lease_fence(user.id, SANDBOX_NAMESPACE, body.session, pid, body.generation, lease_epoch))
             # Compare-and-swap is the first write; the lease fence stays held through COMMIT.
             runtime['records_generation'] = records_generation + 1
             p['runtime'] = runtime
@@ -898,7 +875,6 @@ async def runtime_open(pid: str, body: RuntimeOpen, user: Owner):
         _, p = await load(db, user.id, pid)
         if not is_sandbox_project(p):
             raise HTTPException(409, 'This project does not use the backend sandbox.')
-        require_sandbox_execution()
         if p['revision'] != body.revision or not p['versions']:
             raise HTTPException(409, 'The active revision changed. Reload the app.')
         version = p['versions'][-1]
@@ -912,7 +888,7 @@ async def runtime_open(pid: str, body: RuntimeOpen, user: Owner):
     previous = SLOT.identity()
     try:
         lease = await asyncio.to_thread(
-            SLOT.open, user.id, body.session, pid, environment(), body.revision, digest(version),
+            SLOT.open, user.id, body.session, pid, SANDBOX_NAMESPACE, body.revision, digest(version),
             profile, source, manifest)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
@@ -928,7 +904,7 @@ async def runtime_renew(pid: str, body: RuntimeLease, user: Owner):
     async with store() as db:
         await load(db, user.id, pid)
     try:
-        return SLOT.touch(user.id, environment(), body.session, pid, body.generation)
+        return SLOT.touch(user.id, SANDBOX_NAMESPACE, body.session, pid, body.generation)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
 
@@ -938,7 +914,7 @@ async def runtime_close(pid: str, body: RuntimeLease, user: Owner):
     async with store() as db:
         await load(db, user.id, pid)
     try:
-        result = await asyncio.to_thread(SLOT.close, user.id, environment(), body.session, pid, body.generation)
+        result = await asyncio.to_thread(SLOT.close, user.id, SANDBOX_NAMESPACE, body.session, pid, body.generation)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
     if result.get('revoked') == body.generation:
@@ -948,7 +924,7 @@ async def runtime_close(pid: str, body: RuntimeLease, user: Owner):
 
 @router.get('/diagnostics/runtime')
 async def runtime_telemetry(user: Owner):
-    if not sandbox_execution_supported() or getattr(user, 'role', 'user') != 'admin':
+    if getattr(user, 'role', 'user') != 'admin':
         raise HTTPException(404, 'Not found.')
     return SLOT.telemetry()
 

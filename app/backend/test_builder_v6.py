@@ -470,47 +470,19 @@ async def run(folder):
         assert len(await rows(a['id'])) == before_rows
         print('B10: lone surrogate and non-finite input -> 422 with no guest execution or writes')
 
-        # ---------------- B07: mandatory sandbox and environment binding ----------------
-        with patch.dict(os.environ, {'BUILDER_SANDBOX_ROLLOUT': 'false'}):
-            default = await call(client, 'POST', '/api/v1/builder', {'text': 'Sandbox is mandatory'})
-            assert default['execution'] == 'app-sandbox', default  # obsolete switches have no effect
-        saved_projects = await call(client, 'GET', '/api/v1/builder')
-        for deployment in ({'ENVIRONMENT': ''}, {'ENVIRONMENT': 'prod'}, {'WEB_CONCURRENCY': '2'},
-                           {'IS_LAMBDA': 'true'}, {'AWS_LAMBDA_FUNCTION_NAME': 'test-function'}):
-            with patch.dict(os.environ, deployment):
-                rejected = await call(client, 'POST', '/api/v1/builder', {'text': 'No sandbox available'}, expected=409)
-                assert 'requires a single-worker development backend' in rejected['detail']
-        assert await call(client, 'GET', '/api/v1/builder') == saved_projects
-
-        with patch.dict(os.environ, {'WEB_CONCURRENCY': '2'}):
-            # Existing sandbox projects are not downgraded; source/history/export stay readable.
+        # ---------------- B07: a mandatory sandbox, independent of deployment labels ----------------
+        with patch.dict(os.environ, {'ENVIRONMENT': 'prod', 'IS_LAMBDA': 'true',
+                                    'AWS_LAMBDA_FUNCTION_NAME': 'test-function', 'WEB_CONCURRENCY': '2',
+                                    'BUILDER_SANDBOX_ROLLOUT': 'false'}):
+            published = await call(client, 'POST', '/api/v1/builder', {'text': 'Published app uses a sandbox'})
+            assert published['execution'] == 'app-sandbox', published
+            # The same database and owner still have access; deployment isolation comes from using distinct databases.
             state = await call(client, 'GET', f"/api/v1/builder/{a['id']}")
             assert state['execution'] == 'app-sandbox' and state['history']
-            exported = await call(client, 'POST', f"/api/v1/builder/{a['id']}/export", {'key': state['history'][-1]['key']})
-            assert exported['files']['server.js'] and exported['executable'] is True
-            # One runtime-execution gate blocks actions, probes and opens.
-            blocked = await client.post(f"/api/v1/builder/{a['id']}/actions",
-                                        json=action_body(sess_a, lease_a, before_rev, 'list_tasks'))
-            assert blocked.status_code == 409 and 'requires a single-worker development backend' in blocked.text, blocked.text
-            await open_lease(client, a['id'], sess_a, before_rev, expected=409)
-            plan = await call(client, 'POST', f"/api/v1/builder/{a['id']}/plan", {'text': 'build', 'revision': before_rev})
-            gen = await client.post(f"/api/v1/builder/{a['id']}/generate", json={'job': plan['job'], 'revision': before_rev, 'session': sess_a})
-            assert gen.status_code == 409, gen.text
-        # Cleaning up a lease opened before the deployment guard rejected execution is still allowed.
-        assert await close_lease(client, a['id'], sess_a, lease_a['generation']) == {'closed': True}
+            await call(client, 'GET', f"/api/v1/builder/{a['id']}", headers={'X-Fixture': 'second'}, expected=404)
+            assert await close_lease(client, a['id'], sess_a, lease_a['generation']) == {'closed': True}
         assert tele()['live_stores'] == 0
-        os.environ['ENVIRONMENT'] = 'second-env'
-        try:
-            await call(client, 'GET', f"/api/v1/builder/{a['id']}", expected=404)
-            await call(client, 'GET', '/api/v1/builder', expected=200)
-            names = [p['id'] for p in await call(client, 'GET', '/api/v1/builder')]
-            assert a['id'] not in names, 'cross-environment list leak'
-            await open_lease(client, a['id'], sess_a, before_rev, expected=404)
-            resp = await client.post(f"/api/v1/builder/{a['id']}/actions", json=action_body(sess_a, lease_a, before_rev, 'list_tasks'))
-            assert resp.status_code == 404
-        finally:
-            os.environ['ENVIRONMENT'] = 'dev'
-        print('B07: new apps require a sandbox; incompatible deployments are rejected without creating a project; cross-environment access denied')
+        print('B07: published create requires a sandbox and project access remains owner-scoped')
 
         # ---------------- B08: policy upgrade keeps history/export readable ----------------
         old_deadline = builder_runner.POLICY['deadline_ms']

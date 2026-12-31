@@ -89,7 +89,7 @@ async def run(folder):
         try:
             await asyncio.to_thread(builder_runner.SLOT.probe, 'test-a', sess_a,
                                     version_a['files']['server.js'], version_a['files']['manifest.json'],
-                                    profile_a, None, 'dev')
+                                    profile_a, None, b.SANDBOX_NAMESPACE)
             raise AssertionError('probe should be rejected while construction holds the transition')
         except builder_runner.RunnerError as exc:
             assert exc.status == 503, exc
@@ -135,7 +135,7 @@ async def run(folder):
                     fired['done'] = True
                     # Simulates the old interleaving: a switch lands after the stale
                     # caller's pre-admission check but before it acquires the action lock.
-                    builder_runner.SLOT.open('test-a', sess_a, bproj['id'], 'dev', 1, digest_b,
+                    builder_runner.SLOT.open('test-a', sess_a, bproj['id'], b.SANDBOX_NAMESPACE, 1, digest_b,
                                              profile_b, version_b['files']['server.js'],
                                              version_b['files']['manifest.json'])
                 return real_action.acquire(*args, **kwargs)
@@ -291,32 +291,26 @@ async def run(folder):
         assert tele()['live_stores'] == 0, tele()
         print('R04: missing/wrong workspace session rejected before drain for generate and restore; active lease stayed usable')
 
-        # ---------------- R05: one execution gate covers opening, actions, probes and restores ----------------
-        lease_a = await open_lease(client, a['id'], sess_a, 3)
-        os.environ['WEB_CONCURRENCY'] = '2'
-        try:
-            await open_lease(client, a['id'], sess_a, 3, expected=409)
-            blocked = await client.post(f"/api/v1/builder/{a['id']}/actions",
-                                        json=action_body(sess_a, lease_a, 3, 'list_tasks'))
-            assert blocked.status_code == 409 and 'requires a single-worker development backend' in blocked.text, blocked.text
-            state = await call(client, 'GET', f"/api/v1/builder/{a['id']}")
-            assert state['history'], 'history must stay readable while execution is blocked'
-            exported = await call(client, 'POST', f"/api/v1/builder/{a['id']}/export",
-                                  {'key': state['history'][-1]['key']})
-            assert exported['files']['server.js'], 'export must stay readable while execution is blocked'
-            job = await plan_job(client, a['id'], 3)
-            gen = await client.post(f"/api/v1/builder/{a['id']}/generate",
-                                    json={'job': job, 'revision': 3, 'session': sess_a})
-            assert gen.status_code == 409, gen.text
-            rest = await client.post(f"/api/v1/builder/{a['id']}/restore",
-                                     json={'key': state['history'][0]['key'], 'revision': 3, 'session': sess_a})
-            assert rest.status_code == 409, rest.text
-            # Safe cleanup of the old lease is still allowed.
-            assert await close_lease(client, a['id'], sess_a, lease_a['generation']) == {'closed': True}
+        # ---------------- R05: published apps take the same sandbox path ----------------
+        with patch.dict(os.environ, {'ENVIRONMENT': 'prod', 'IS_LAMBDA': 'true',
+                                    'AWS_LAMBDA_FUNCTION_NAME': 'test-function', 'WEB_CONCURRENCY': '2'}):
+            published = await call(client, 'POST', '/api/v1/builder', {'text': 'Published app'})
+            pid = published['id']
+            published = await build(client, pid, session=sess_a)
+            assert published['execution'] == 'app-sandbox' and published['revision'] == 1
+            lease = await open_lease(client, pid, sess_a, 1)
+            added = await act(client, pid, sess_a, lease, 'create_task', {'title': 'published row'}, 1)
+            assert added['status'] == 201
+            await build(client, pid, 'edit title', revision=1, session=sess_a)
+            restored = await call(client, 'POST', f'/api/v1/builder/{pid}/restore',
+                                  {'key': published['history'][0]['key'], 'revision': 2, 'session': sess_a})
+            assert restored['revision'] == 3
+            lease = await open_lease(client, pid, sess_a, 3)
+            listed = await act(client, pid, sess_a, lease, 'list_tasks', {}, 3)
+            assert listed['body']['items'][0]['values']['text'] == 'published row'
+            await close_lease(client, pid, sess_a, lease['generation'])
             assert tele()['live_stores'] == 0, tele()
-        finally:
-            os.environ.pop('WEB_CONCURRENCY', None)
-        print('R05: WEB_CONCURRENCY=2 blocks open/actions/probes/restores with 409; source/history/export and lease cleanup still work')
+        print('R05: published environment flags do not change the create, generate, open, action, restore or close paths')
 
         # ---------------- R08: real V5 revision digest verifies against the pinned historical profile ----------------
         assert builder_runner.V5_POLICY['max_concurrency'] == 4

@@ -195,7 +195,8 @@ async def run(folder):
         state_a = await body_of(a['id'])
         key_a = state_a['runtime']['key']
         key_b = (await body_of(bproj['id']))['runtime']['key']
-        assert key_a == f"dev:test-a:{a['id']}" and key_b == f"dev:test-a:{bproj['id']}" and key_a != key_b
+        assert key_a == f"{b.SANDBOX_NAMESPACE}:test-a:{a['id']}"
+        assert key_b == f"{b.SANDBOX_NAMESPACE}:test-a:{bproj['id']}" and key_a != key_b
         assert state_a['runtime']['generation'] == 1
 
         lease_a = await open_lease(client, a['id'], session, 1)
