@@ -25,7 +25,18 @@ function launcher(){
   frame.srcdoc=payload.doc;document.body.append(frame);
 }
 export async function download(id:string,key:string,revision:number){
-  const {files,artifact}=await api<{files:Record<string,string>;artifact:Record<string,string>}>(`/${id}/export`,{key});
+  const {files,artifact}=await api<{files:Record<string,string>;artifact:Record<string,unknown>}>(`/${id}/export`,{key});
+  if(typeof files['server.js']==='string'){
+    const entries:Record<string,Uint8Array>={};
+    for(const [name,source] of Object.entries(files))entries[name]=strToU8(source);
+    entries['manifest.json']=strToU8(String(artifact['manifest.json']??files['manifest.json']));
+    const lock={interpreter:artifact.interpreter,policy:artifact.policy,sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(files['server.js']))),b=>b.toString(16).padStart(2,'0')).join('')};
+    entries['runtime.lock.json']=strToU8(JSON.stringify(lock,null,2));
+    entries['README.md']=strToU8(`# Revision ${revision}\nThis sandbox-mode snapshot contains index.html, styles.css, app.js, server.js and manifest.json.\n\nserver.js is backend source for the trusted Draftline Runner. It runs only inside the pinned QuickJS-to-Wasm interpreter on the server and is never executed by the browser, Node or Python. The browser UI calls named actions through appApi.call('action_name', input) and receives {status, body} from the authenticated POST /api/v1/builder/<project>/actions endpoint. There is no offline backend launcher in this export; app.js is presentation code and server.js is data for the Runner. manifest.json lists the allowed actions and runtime.lock.json records the pinned interpreter and policy.\n`);
+    const link=document.createElement('a');link.download=`project-r${revision}.zip`;
+    link.href=URL.createObjectURL(new Blob([new Uint8Array(zipSync(entries))],{type:'application/zip'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    return;
+  }
   const payload=JSON.stringify({files:artifact,doc:frameSource()}).replace(/</g,'\\u003c');
   const html=`<!doctype html><meta charset=utf-8><title>Revision ${revision}</title><style>iframe{position:fixed;inset:0;width:100%;height:100%;border:none}</style><body><script type="application/json" id="payload">${payload}</script><script>(${launcher.toString()})()</script>`;
   const versions={react:'18.3.1','react-reconciler':'0.29.2','quickjs-emscripten-core':'0.32.0','@jitl/quickjs-singlefile-browser-release-sync':'0.32.0',parse5:'7.3.0',esbuild:'0.25.12'};

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
-import { api, type Project } from './builderApi';
+import { api, callAction, type Project } from './builderApi';
 import runtime from './runtime.txt?raw';
 
 const operation = z.object({
@@ -16,8 +16,14 @@ function frameSource() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer"><meta http-equiv="x-dns-prefetch-control" content="off"></head><body><script nonce="${nonce}">${runtime}</script></body></html>`;
 }
 
+export function previewFiles(files:Record<string,string>|undefined){
+  if(!files)return files;
+  return Object.fromEntries(Object.entries(files).filter(([name])=>name!=='server.js'&&name!=='manifest.json'));
+}
+
 // Run only in the same opaque, CSP-constrained VM as Preview. A candidate has no write bridge.
 export function checkStartup(candidate:Pick<Project,'files'|'records'|'artifact'>):Promise<boolean>{
+  const sandbox=!!candidate.files?.['server.js'];
   return new Promise(resolve=>{
     const frame=document.createElement('iframe');
     if(!('sandbox' in frame)||!window.WebAssembly||!window.MessageChannel||!candidate.files){resolve(false);return}
@@ -34,7 +40,7 @@ export function checkStartup(candidate:Pick<Project,'files'|'records'|'artifact'
     frame.referrerPolicy='no-referrer';
     frame.allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'";
     frame.onload=()=>{
-      try{frame.contentWindow!.postMessage({files:candidate.artifact??candidate.files,records:candidate.records},'*',[port2])}
+      try{frame.contentWindow!.postMessage({files:previewFiles(candidate.artifact??candidate.files),records:sandbox?[]:candidate.records,sandbox},'*',[port2])}
       catch{finish(false)}
     };
     port1.onmessage=({data})=>finish(data?.type==='ready'&&(candidate.artifact?.framework!=='react'||data.mounted===true));
@@ -57,6 +63,7 @@ export const diagnostics:Record<string,string>={
 };
 export type Trace={action:string;diagnostic:string};
 export default function OfflineFrame({project,onReady,onTrace}:{project:Project;onReady:()=>void;onTrace?:(trace:Trace)=>void}) {
+  const sandbox=project.execution==='app-sandbox'||!!project.files?.['server.js'];
   const [source]=useState(frameSource);
   const [error,setError]=useState('');
   const [ready,setReady]=useState(false);
@@ -83,8 +90,21 @@ export default function OfflineFrame({project,onReady,onTrace}:{project:Project;
         setError((data.code&&reactErrors[data.code])||(!frame.current?.dataset.ready&&project.artifact?.framework==='react'?reactErrors['react-hidden']:diagnostics.runtime));return;
       }
       if(data?.type==='action'){action=data.action;report('no-request');return}
+      if(data?.type==='call'){
+        const name=typeof data.action==='string'?data.action:'';
+        const input=data.input&&typeof data.input==='object'&&!Array.isArray(data.input)?data.input:{};
+        if(!sandbox||!/^[a-z][a-z0-9_]{0,47}$/.test(name)||JSON.stringify(input).length>24000){port1.postMessage({error:'Invalid action request'});return}
+        action='Call '+name;
+        try{
+          const result=await callAction(project.id,name,input);
+          port1.postMessage({result});
+          report(result.status>=400?'validation':'saved');
+        }catch(e){report('unavailable');port1.postMessage({error:e instanceof Error?e.message:'Action unavailable'})}
+        return;
+      }
       if(data?.type==='render'){report(data.rendered?'saved':'saved-no-render');return}
       if(data?.type!=='data')return;
+      if(sandbox)return reject('validation');
       const parsed=operation.safeParse(data.operation);
       if(!parsed.success)return reject('validation');
       if(parsed.data.op==='delete'&&!window.confirm('Delete this saved record from this project?')){
@@ -95,7 +115,7 @@ export default function OfflineFrame({project,onReady,onTrace}:{project:Project;
         port1.postMessage({rows});
       }catch(e){reject(e instanceof Error&&Object.prototype.hasOwnProperty.call(diagnostics,e.message)?e.message:'unavailable')}
     };
-    target.postMessage({files:project.artifact??project.files,records:project.records},'*',[port2]);
+    target.postMessage({files:previewFiles(project.artifact??project.files),records:sandbox?[]:project.records,sandbox},'*',[port2]);
   }
   if(error)return <p role="alert" className="m-auto max-w-md p-5 text-center">{error}</p>;
   return <div className="relative h-full w-full">

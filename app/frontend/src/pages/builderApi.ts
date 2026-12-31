@@ -23,13 +23,23 @@ export interface Project {
   id:string; title:string; idea:string; revision:number;
   messages:Turn[];
   files:Record<string,string>|null;
-  execution:'isolated-vm'|'pinned';
+  execution:'isolated-vm'|'pinned'|'app-sandbox';
   starter?:'calculator'|'snake'|'draftline-resume';
   values?:Record<string,string>;
   draft?:number|null;
   history?:{key:string;revision:number;title:string;framework:string}[];
   artifact?:Record<string,string>;
   records:unknown[];
+}
+export async function callAction<T=unknown>(id:string,action:string,input:Record<string,unknown>):Promise<{status:number;body:T}>{
+  try {
+    const response=await client.apiCall.invoke({url:`/api/v1/builder/${id}/actions`,method:'POST',data:{action,input},options:{timeout:30000}});
+    return response.data as {status:number;body:T};
+  } catch (error) {
+    const e=error as {data?:{detail?:unknown};response?:{data?:{detail?:unknown};status?:number};message?:string;status?:number};
+    const detail=e?.response?.data?.detail ?? e?.data?.detail ?? e?.message ?? 'Action unavailable';
+    throw new Error(typeof detail==='string'?detail:'Action unavailable');
+  }
 }
 export async function api<T>(path:string,data?:Record<string,unknown>):Promise<T>{
   try {

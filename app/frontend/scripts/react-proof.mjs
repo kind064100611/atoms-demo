@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const src=fs.readFileSync('src/pages/OfflineFrame.tsx','utf8');
 const runtime=fs.readFileSync('src/pages/runtime.txt','utf8');
-const doc=Function('runtime','crypto',src.slice(src.indexOf('function frameSource'),src.indexOf('// Run only'))+';return frameSource()')(runtime,crypto);
+const start=src.indexOf('function frameSource');
+const doc=Function('runtime','crypto',src.slice(start,src.indexOf('\n}\n',start)+3)+';return frameSource()')(runtime,crypto);
 assert(doc.includes("form-action 'none'"));
 const browser=await chromium.launch({executablePath:chromium.executablePath()});
 try{

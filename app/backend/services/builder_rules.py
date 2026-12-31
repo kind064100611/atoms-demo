@@ -69,22 +69,111 @@ class Files(Strict):
 
     @model_validator(mode='after')
     def parse_files(self):
-        doc = Document()
-        doc.feed(self.page)
-        doc.close()
-        if doc.stack or not {'html','head','body','link','script'}.issubset(doc.tags):
-            raise ValueError('Incomplete HTML or missing references')
-        rules = tinycss2.parse_stylesheet(self.css, skip_comments=True, skip_whitespace=True)
-        if not rules or self.css.count('{') != self.css.count('}') or 'url(' in self.css.lower():
-            raise ValueError('Incomplete CSS or external resource')
-        check_css(rules)
-        try:
-            tree = esprima.parseScript(self.js)
-        except esprima.Error as exc:
-            raise ValueError('Invalid ES2017 JavaScript') from exc
-        if not tree.body or not any(s in self.js for s in ('addEventListener', 'onclick', 'oninput', 'onchange', 'onkeydown', 'onsubmit', 'onClick', 'onInput', 'onChange', 'onSubmit', 'onKeyDown', 'onPointerDown')):
-            raise ValueError('Missing user interaction')
+        check_ui(self.page, self.css, self.js)
         return self
+
+
+def check_ui(page, css, js):
+    doc = Document()
+    doc.feed(page)
+    doc.close()
+    if doc.stack or not {'html','head','body','link','script'}.issubset(doc.tags):
+        raise ValueError('Incomplete HTML or missing references')
+    rules = tinycss2.parse_stylesheet(css, skip_comments=True, skip_whitespace=True)
+    if not rules or css.count('{') != css.count('}') or 'url(' in css.lower():
+        raise ValueError('Incomplete CSS or external resource')
+    check_css(rules)
+    try:
+        tree = esprima.parseScript(js)
+    except esprima.Error as exc:
+        raise ValueError('Invalid ES2017 JavaScript') from exc
+    if not tree.body or not any(s in js for s in ('addEventListener', 'onclick', 'oninput', 'onchange', 'onkeydown', 'onsubmit', 'onClick', 'onInput', 'onChange', 'onSubmit', 'onKeyDown', 'onPointerDown')):
+        raise ValueError('Missing user interaction')
+
+
+SANDBOX_ACTION = r'^[a-z][a-z0-9_]{0,47}$'
+FORBIDDEN_SERVER = {
+    'eval', 'Function', 'require', 'fetch', 'XMLHttpRequest', 'WebSocket', 'process', 'globalThis',
+    'window', 'document', 'localStorage', 'sessionStorage', 'navigator', 'postMessage', 'importScripts',
+    'Worker', 'Deno', 'Bun', '__host', '__invoke', '__records', '__ops', '__check', '__id', '__copy',
+    'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval',
+}
+FORBIDDEN_PROPS = {'constructor', 'prototype', '__proto__'}
+
+
+def check_manifest(manifest):
+    import json
+
+    try:
+        data = json.loads(manifest)
+    except ValueError as exc:
+        raise ValueError('Manifest must be valid JSON') from exc
+    if not isinstance(data, dict) or set(data) != {'actions'}:
+        raise ValueError('Manifest must contain only actions')
+    actions = data['actions']
+    if not isinstance(actions, list) or not 1 <= len(actions) <= 32:
+        raise ValueError('Manifest needs 1-32 actions')
+    if any(not isinstance(a, str) or not __import__('re').match(SANDBOX_ACTION, a) for a in actions):
+        raise ValueError('Manifest action names are invalid')
+    if len(set(actions)) != len(actions):
+        raise ValueError('Manifest actions must be unique')
+    return {'actions': list(actions)}
+
+
+def check_server(js):
+    if not isinstance(js, str) or not 30 <= len(js) <= 64000:
+        raise ValueError('server.js size is invalid')
+    try:
+        tree = esprima.parseScript(js)
+    except esprima.Error as exc:
+        raise ValueError('Invalid ES2017 server.js') from exc
+    has_handle = False
+    for node in tree.body:
+        if node.type == 'FunctionDeclaration' and getattr(node.id, 'name', None) == 'handle':
+            if len(node.params) != 2:
+                raise ValueError('handle(action, input) must take two parameters')
+            has_handle = True
+    if not has_handle:
+        raise ValueError('server.js must declare function handle(action, input)')
+
+    def visit(node):
+        if isinstance(node, list):
+            for child in node:
+                visit(child)
+            return
+        if not isinstance(node, dict):
+            return
+        if node.get('type') == 'Identifier' and node.get('name') in FORBIDDEN_SERVER:
+            raise ValueError(f"server.js cannot use {node['name']}")
+        if node.get('type') == 'MemberExpression' and not node.get('computed'):
+            prop = node.get('property', {}).get('name')
+            if prop in FORBIDDEN_PROPS:
+                raise ValueError('server.js cannot access object internals')
+        for child in node.values():
+            visit(child)
+
+    visit(tree)
+    return {'actions': []}
+
+
+class SandboxFiles(Strict):
+    page: str = Field(alias='index.html', min_length=80, max_length=24000)
+    css: str = Field(alias='styles.css', min_length=5, max_length=24000)
+    js: str = Field(alias='app.js', min_length=30, max_length=48000)
+    server: str = Field(alias='server.js', min_length=30, max_length=64000)
+    manifest: str = Field(alias='manifest.json', min_length=5, max_length=4096)
+
+    @model_validator(mode='after')
+    def parse_files(self):
+        check_ui(self.page, self.css, self.js)
+        check_manifest(self.manifest)
+        check_server(self.server)
+        return self
+
+
+class AppSandboxBundle(Strict):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    files: SandboxFiles
 
 
 class Bundle(Strict):

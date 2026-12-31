@@ -12,7 +12,7 @@ const draw = new Set('fillRect strokeRect clearRect fillText strokeText beginPat
 const paint = new Set('fillStyle strokeStyle font textAlign textBaseline lineWidth lineCap lineJoin globalAlpha shadowBlur shadowColor shadowOffsetX shadowOffsetY'.split(' '));
 const safeCSS = value => !/url\s*\(|@import|image-set\s*\(|@font-face|\\/i.test(value);
 
-export async function run(files, records, port) {
+export async function run(files, records, port, sandbox) {
   const engine = await newQuickJSWASMModuleFromVariant(variant);
   const vm = engine.newContext();
   vm.runtime.setMemoryLimit(32*1024*1024);
@@ -137,6 +137,11 @@ export async function run(files, records, port) {
       if(pending!==null)throw Error('Wait for the previous save.');
       pending=n;port.postMessage({type:'data',operation:k});return;
     }
+    if(op==='call'){
+      if(currentEvent)cancelled.add(currentEvent);
+      if(pending!==null)throw Error('Wait for the previous action.');
+      pending=n;port.postMessage({type:'call',id:n,action:String(k).slice(0,48),input:v&&typeof v==='object'?v:{}});return;
+    }
     if(op==='create'&&tags.has(k))return id(document.createElement(k));
     if(op==='text')return id(document.createTextNode(String(k)));
     if(op==='size')return [window.innerWidth,window.innerHeight];
@@ -188,7 +193,7 @@ export async function run(files, records, port) {
     observer.disconnect();
     if(!data.error&&!stopped)port.postMessage({type:'render',rendered});
   };
-  execute(`(${install.toString()})(__host,${JSON.stringify(records)})`);
+  execute(`(${install.toString()})(__host,${JSON.stringify(records)},${sandbox?'true':'false'})`);
   execute(`if ([typeof fetch,typeof XMLHttpRequest,typeof WebSocket,typeof parent,typeof top,typeof navigator,typeof location,typeof Worker,typeof postMessage,typeof process,typeof require,typeof __host,typeof WebTransport,typeof RTCPeerConnection].some(t=>t!=='undefined'))throw Error('Unexpected capability')`);
   if(stopped)return;
   const reactRoot=files.framework==='react'?document.getElementById('root'):null;
@@ -257,5 +262,5 @@ export async function run(files, records, port) {
 window.addEventListener('message',event=>{
   if(event.source!==parent||!event.ports[0])return;
   const port=event.ports[0];
-  run(event.data.files,event.data.records,port).catch(()=>port.postMessage({type:'error',message:'离线预览环境无法启动，已停止执行。'}));
+  run(event.data.files,event.data.records,port,!!event.data.sandbox).catch(()=>port.postMessage({type:'error',message:'离线预览环境无法启动，已停止执行。'}));
 },{once:true});

@@ -1,5 +1,5 @@
 // This self-contained function runs inside QuickJS, not in the browser global.
-export function install(host,records){
+export function install(host,records,sandbox){
   const rpc=(...args)=>{const res=JSON.parse(host(JSON.stringify(args)));if(res.error)throw Error('Unsupported operation');return res.value};
   const root=globalThis, cache=new Map(), handlers=new Map(), queue=new Map(), pending=new Map();
   let seq=0;
@@ -64,17 +64,25 @@ export function install(host,records){
   }
   const memory=new Map();
   const [innerWidth,innerHeight]=rpc('size');
+  function call(action,input){
+    return new Promise((resolve,reject)=>{
+      const i=++seq;pending.set(i,{resolve,reject,kind:'call'});
+      try{rpc('call',i,String(action),input&&typeof input==='object'?input:{})}catch(e){pending.delete(i);reject(e)}
+    });
+  }
+  const appApi=sandbox?{call}:{call:()=>Promise.reject(Error('Backend actions are unavailable for this preview.'))};
   Object.assign(root,{window:root,self:root,_id:0,innerWidth,innerHeight,devicePixelRatio:1,document,HTMLElement:Element,
     addEventListener:(...args)=>on(root,...args),removeEventListener:(...args)=>off(root,...args),
     setTimeout:(fn,ms,...args)=>schedule(fn,ms,false,false,args),setInterval:(fn,ms,...args)=>schedule(fn,ms,true,false,args),requestAnimationFrame:fn=>schedule(fn,16,false,true,[]),clearTimeout:cancel,clearInterval:cancel,cancelAnimationFrame:cancel,
     console:{log(){},warn(){},error(){}},performance:{now:()=>Date.now()},
     localStorage:{getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,String(v)),removeItem:k=>memory.delete(k),clear:()=>memory.clear()},
     draftline:{list:async()=>JSON.parse(JSON.stringify(records)),create:v=>data('create','',0,v),update:(id,version,v)=>data('update',id,version,v),delete:(id,version)=>data('delete',id,version,{})},
+    appApi,
     __deliver:([type,i,p])=>{
       if(type==='ready'){for(const h of [...handlers.values()])if(['DOMContentLoaded','load'].includes(h.type))h.fn.call(h.el,{type:h.type,target:h.el});return}
       if(type==='event'){const h=handlers.get(i);if(h){if(h.once)handlers.delete(i);h.fn.call(h.el,{...p,target:lookup(p.target),currentTarget:h.el,preventDefault(){rpc('prevent')},stopPropagation(){}})}return}
       if(type==='tick'){const task=queue.get(i);if(!task)return;if(!task.repeat)queue.delete(i);task.fn(...(task.frame?[Date.now()]:task.args));if(task.repeat&&queue.has(i))rpc('timer',i,task.ms);return}
-      if(type==='reply'){const job=pending.get(i);if(!job)return;pending.delete(i);if(p.error)job.reject(Error(p.error));else{records=p.rows;job.resolve(records)}}
+      if(type==='reply'){const job=pending.get(i);if(!job)return;pending.delete(i);if(p.error)job.reject(Error(p.error));else if(job.kind==='call')job.resolve(p.result);else{records=p.rows;job.resolve(records)}}
     }
   });
   delete root.__host;

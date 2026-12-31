@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from time import monotonic
@@ -25,7 +26,8 @@ from pydantic import ValidationError
 from time import time
 from services.builder_context import active_context, answer_intent, intent
 from typing import Literal
-from services.builder_versions import artifact, digest, metadata, selected
+from services.builder_versions import artifact, digest, is_sandbox, metadata, selected
+from services.builder_runner import RunnerError, ensure_binding, invoke_active, probe_candidate
 from services.builder_rules import Operation, Strict
 
 logger = logging.getLogger(__name__)
@@ -123,12 +125,31 @@ def view(p):
     versions = p.pop('versions')
     latest = versions[-1] if versions else {}
     private = p.pop('private_draft', None)
+    p.pop('runtime', None)
+    p.pop('active', None)
     if p.get('starter') and p['revision'] == 1:
         return dict(**p, files=latest['files'], execution='pinned', draft=private['draft_id'] if private else None)
     p.pop('starter', None)
     p.pop('values', None)
     history = [item for n, v in enumerate(versions, 1) if (item := metadata(p, n, v))]
-    return dict(**p, files=latest.get('files'), artifact=artifact(latest), history=history, execution='isolated-vm')
+    execution = p.pop('execution', 'isolated-vm')
+    return dict(**p, files=latest.get('files'), artifact=artifact(latest), history=history, execution=execution)
+
+
+def is_sandbox_project(p):
+    return p.get('execution') == 'app-sandbox'
+
+
+def environment():
+    return os.environ.get('ENVIRONMENT', 'dev') or 'dev'
+
+
+def binding_for(p, owner, pid):
+    runtime = p.get('runtime')
+    if not isinstance(runtime, dict):
+        runtime = ensure_binding(environment(), owner, pid)
+        p['runtime'] = runtime
+    return runtime
 
 
 @router.get('')
@@ -140,7 +161,9 @@ async def projects(user: Owner):
 
 @router.post('')
 async def create(body: Idea, user: Owner):
-    p = dict(id=str(uuid4()), title=body.text[:60], idea=body.text, messages=[], revision=0, versions=[])
+    p = dict(id=str(uuid4()), title=body.text[:60], idea=body.text, messages=[], revision=0, versions=[],
+             execution='app-sandbox')
+    p['runtime'] = ensure_binding(environment(), user.id, p['id'])
     async with store(True) as db:
         db.add(Project(user_id=user.id, project_key=p['id'], title=p['title'], body=json.dumps(p)))
     return view(p)
@@ -228,6 +251,8 @@ async def project_resume(pid: str, action: str, payload: dict, request: Request,
 async def project(pid: str, user: Owner):
     async with store() as db:
         _, p = await load(db, user.id, pid)
+        if is_sandbox_project(p):
+            return dict(**view(p), records=[])
         return dict(**view(p), records=await records(db, user.id, pid))
 
 
@@ -261,20 +286,42 @@ def interrupt_abandoned(p, *, restoring=False):
 
 @router.post('/{pid}/restore')
 async def restore(pid: str, body: Restore, user: Owner):
+    async with store() as db:
+        _, probe_p = await load(db, user.id, pid, body.revision)
+        sandbox = is_sandbox_project(probe_p)
+        n, version = selected(probe_p, body.key)
+        if n >= probe_p['revision']:
+            raise HTTPException(409, 'Select an earlier revision.')
+        if sandbox:
+            if not is_sandbox(version.get('files')):
+                raise HTTPException(409, 'Select an earlier sandbox revision.')
+            source, manifest = version['files']['server.js'], version['files']['manifest.json']
+    if sandbox:
+        try:
+            await probe_candidate(source, manifest)
+        except RunnerError as exc:
+            raise HTTPException(422, f'Restored source failed the sandbox probe: {exc}') from None
     async with store(True) as db:
         row, p = await load(db, user.id, pid, body.revision, lock=True)
+        if is_sandbox_project(p) != sandbox:
+            raise HTTPException(409, 'Project changed. Reload and retry.')
         n, version = selected(p, body.key)
         if n >= p['revision']:
             raise HTTPException(409, 'Select an earlier revision.')
         interrupt_abandoned(p, restoring=True)
         p['versions'].append({**version, 'parent_revision':n, 'restored_from':n})
         p['revision'] += 1
+        if sandbox:
+            runtime = binding_for(p, user.id, pid)
+            runtime['generation'] = int(runtime.get('generation', 0)) + 1
         p['title'] = row.title = version['title']
         note = f'Restored revision {n}. Use this source as the base, not superseded changes.'
         p['messages'].append(dict(job=str(uuid4()), request=note, state='saved', revision=p['revision'],
                                   events=['Revision saved'], files=list(version['files']), updated=time()))
         p['requirements'], _ = active_context(p, n)
         row.body = json.dumps(p)
+        if sandbox:
+            return dict(**view(p), records=[])
         return dict(**view(p), records=await records(db, user.id, pid))
 
 
@@ -289,7 +336,8 @@ def context_for(p, text):
         history = history[:-1]
     requirements, recent = active_context(p,p['revision'])
     context = dict(idea=p['idea'], request=text, requirements=requirements[-12:],
-                   recent=recent[-8:], revision=p['revision'], current=p['versions'][-1] if p['versions'] else None)
+                   recent=recent[-8:], revision=p['revision'], current=p['versions'][-1] if p['versions'] else None,
+                   sandbox=is_sandbox_project(p))
     if p.get('starter') and p['revision'] == 1:
         context['current'] = {'title':p['title'], 'files':{k:v for k,v in context['current']['files'].items() if k in ('Demo.tsx','Index.tsx','ResumeStudio.tsx')}}
     if history and history[-1].get('state') == 'question':
@@ -392,6 +440,7 @@ async def revise(pid: str, body: Job, user: Owner):
         row.body = json.dumps(p)
         context = context_for(p, turn['request'])
         context.update(plan=turn['plan'], framework=turn.get('framework','vanilla'), intent=turn.get('intent','preserve'), repair=turn.get('repair'))
+        sandbox = is_sandbox_project(p)
         previous = context.pop('current')
 
     async def candidate():
@@ -403,14 +452,24 @@ async def revise(pid: str, body: Job, user: Owner):
         saved = spec.model_dump(by_alias=True)
         saved['framework'] = context['framework']
         saved['digest'] = digest(saved)
+        if sandbox:
+            try:
+                probe = await probe_candidate(saved['files']['server.js'], saved['files']['manifest.json'])
+            except RunnerError as exc:
+                raise HTTPException(422, f'Source not saved: candidate failed the sandbox probe ({exc}). Please simplify or retry.') from None
+            saved['probe'] = dict(ok=True, job=body.job, digest=saved['digest'], base_revision=body.revision,
+                                  interpreter=probe['interpreter'])
         async with store(True) as db:
             row, p = await load(db, user.id, pid, body.revision, lock=True)
             turn = last_job(p, body.job)
             p['staged'] = saved
             turn['events'].append('Validation passed')
+            if sandbox:
+                turn['events'].append('Sandbox probe passed')
             turn.update(state='staged', updated=time())
             row.body = json.dumps(p)
-            return dict(files=saved['files'], artifact=artifact(saved), records=await records(db, user.id, pid))
+            return dict(files=saved['files'], artifact=artifact(saved),
+                        records=[] if sandbox else await records(db, user.id, pid))
     except Exception as exc:
         await failure(user.id, pid, body.job, exc)
         raise
@@ -427,6 +486,30 @@ async def startup(pid: str, body: Startup, user: Owner):
         turn = last_job(p, body.job)
         if turn['state'] != 'staged' or not p.get('staged'):
             raise HTTPException(409, 'This candidate is no longer pending.')
+        sandbox = is_sandbox_project(p)
+        saved = p['staged']
+        if sandbox:
+            probe = saved.get('probe') or {}
+            if (probe.get('ok') is not True or probe.get('job') != body.job
+                    or probe.get('digest') != saved.get('digest') or digest(saved) != saved.get('digest')
+                    or probe.get('base_revision') != body.revision or probe.get('base_revision') != p['revision']
+                    or not is_sandbox(saved.get('files'))):
+                raise HTTPException(409, 'Candidate verification failed. No revision was changed.')
+            p.pop('staged')
+            saved = {k: v for k, v in saved.items() if k != 'probe'}
+            before = p['versions'][-1].get('files', {}) if p['versions'] else {}
+            changed = [name for name, value in saved['files'].items() if before.get(name) != value]
+            saved['parent_revision'] = p['revision']
+            p['versions'].append(saved)
+            p['revision'] += 1
+            runtime = binding_for(p, user.id, pid)
+            runtime['generation'] = int(runtime.get('generation', 0)) + 1
+            p['title'] = row.title = saved['title']
+            p.setdefault('requirements', []).append(dict(original=turn['original'], request=turn['request'], plan=turn['plan']))
+            turn['events'].append('Revision saved')
+            turn.update(revision=p['revision'], files=changed, state='saved', updated=time())
+            row.body = json.dumps(p)
+            return dict(**view(p), records=[])
         saved = p.pop('staged')
         if not body.started:
             turn['events'].append('Preview startup failed')
@@ -464,6 +547,8 @@ async def preview_loaded(pid: str, body: Job, user: Owner):
 async def mutate(pid: str, body: Operation, user: Owner):
     async with store(True) as db:
         _, p = await load(db, user.id, pid, body.revision, lock=True)
+        if is_sandbox_project(p):
+            raise HTTPException(409, 'This project uses backend actions; direct record edits are disabled.')
         if not p['versions'] or 'files' not in p['versions'][-1]:
             raise HTTPException(409, 'Generate a source revision before changing records.')
         if body.op == 'create':
@@ -488,3 +573,75 @@ async def mutate(pid: str, body: Operation, user: Owner):
                 row.body = json.dumps(data)
         await db.flush()
         return await records(db, user.id, pid)
+
+
+hooks = {'before_action_tx': None}
+
+
+class ActionCall(Strict):
+    action: str = Field(min_length=1, max_length=48)
+    input: dict = Field(default_factory=dict)
+
+
+async def apply_ops(db, owner, pid, ops):
+    for op in ops:
+        if op['op'] == 'create':
+            exists = await db.scalar(select(Record).where(Record.record_key == op['id']))
+            if exists is not None:
+                raise HTTPException(409, 'Record id conflict. Retry the action.')
+            db.add(Record(user_id=owner, project_key=pid, record_key=op['id'],
+                          body=json.dumps(dict(version=1, values=op['values']))))
+            await db.flush()
+            continue
+        await db.flush()
+        row = await db.scalar(select(Record).where(Record.user_id == owner, Record.project_key == pid,
+                                                   Record.record_key == op['id']))
+        if row is None:
+            raise HTTPException(404, 'Record not found.')
+        data = json.loads(row.body)
+        if op['version'] != data.get('version', 1):
+            raise HTTPException(409, 'Record changed. Retry the action.')
+        if op['op'] == 'delete':
+            await db.delete(row)
+        else:
+            values = data.setdefault('values', {})
+            values.update(op['values'])
+            if len(values) > 32:
+                raise HTTPException(422, 'Record field limit exceeded.')
+            data['version'] = op['version'] + 1
+            row.body = json.dumps(data)
+    await db.flush()
+
+
+@router.post('/{pid}/actions')
+async def app_action(pid: str, body: ActionCall, user: Owner):
+    async with store() as db:
+        _, p = await load(db, user.id, pid)
+        if not is_sandbox_project(p):
+            raise HTTPException(409, 'This project does not use the backend sandbox.')
+        if not p['versions'] or not is_sandbox(p['versions'][-1].get('files')):
+            raise HTTPException(409, 'Generate and activate a sandbox revision first.')
+        version = p['versions'][-1]
+        generation = int((p.get('runtime') or {}).get('generation', 0))
+        revision = p['revision']
+        source = version['files']['server.js']
+        manifest = version['files']['manifest.json']
+        snapshot = await records(db, user.id, pid)
+    try:
+        result = await invoke_active(source, manifest, snapshot, body.action, body.input)
+    except RunnerError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    hook = hooks.get('before_action_tx')
+    if hook is not None:
+        await hook(pid)
+    async with store(True) as db:
+        row, p = await load(db, user.id, pid, lock=True)
+        if not is_sandbox_project(p) or p['revision'] != revision:
+            raise HTTPException(409, 'The active revision changed. Retry the action.')
+        if int((p.get('runtime') or {}).get('generation', 0)) != generation:
+            raise HTTPException(409, 'The active app generation changed. Retry the action.')
+        if not p['versions'] or digest(p['versions'][-1]) != digest(version):
+            raise HTTPException(409, 'The active artifact changed. Retry the action.')
+        await apply_ops(db, user.id, pid, result['ops'])
+        row.body = json.dumps(p)
+    return {'status': result['status'], 'body': result['body']}

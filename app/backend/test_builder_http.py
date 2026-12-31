@@ -97,10 +97,19 @@ async def run(folder):
     if not LIVE:
         builder_ai.AIHubService=Fixture
     app=FastAPI()
-    app.include_router(b.router)
-    app.add_middleware(CORSMiddleware,allow_origins=['null'],allow_methods=['GET','POST'],allow_headers=['Content-Type'])
     def owner(request:Request):
         return SimpleNamespace(id='test-b' if request.headers.get('X-Fixture')=='second' else 'test-a')
+    # Fixture-only legacy creation: the production create route now selects sandbox mode.
+    @app.post('/api/v1/builder')
+    async def legacy_create(body: b.Idea, request: Request):
+        user = owner(request)
+        from uuid import uuid4
+        p = dict(id=str(uuid4()), title=body.text[:60], idea=body.text, messages=[], revision=0, versions=[])
+        async with b.store(True) as db:
+            db.add(b.Project(user_id=user.id, project_key=p['id'], title=p['title'], body=json.dumps(p)))
+        return b.view(p)
+    app.include_router(b.router)
+    app.add_middleware(CORSMiddleware,allow_origins=['null'],allow_methods=['GET','POST'],allow_headers=['Content-Type'])
     app.dependency_overrides[b.get_current_user]=owner
     # Seed just the intentionally broken starting revision, never the repair candidate.
     broken=bundle(FORM,TODO.replace('if(!text)return;', 'if(text)return;'), 'Broken')

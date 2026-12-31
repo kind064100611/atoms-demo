@@ -8,11 +8,39 @@ from services.builder_layout import layout
 
 
 FILES = {'app.js', 'styles.css', 'index.html'}
+SANDBOX_FILES = {'index.html', 'styles.css', 'app.js', 'server.js', 'manifest.json'}
 MOUNT = '\n;mount(React.createElement(App));'
+
+
+def is_sandbox(files):
+    return isinstance(files, dict) and set(files) == SANDBOX_FILES
+
+
+def _normalized_manifest(version):
+    from services.builder_rules import check_manifest
+
+    return json.dumps(check_manifest(version['files']['manifest.json']), separators=(',', ':'), sort_keys=True)
 
 
 def artifact(version):
     files = version.get('files')
+    if is_sandbox(files):
+        from services.builder_runner import INTERPRETER, POLICY
+
+        framework = version.get('framework', 'vanilla')
+        return {
+            **files,
+            'framework': framework,
+            'app.js': files['app.js'] + (MOUNT if framework == 'react' else ''),
+            'manifest.json': _normalized_manifest(version),
+            'interpreter': {
+                'name': INTERPRETER['name'],
+                'version': INTERPRETER['version'],
+                'sha256': INTERPRETER['sha256'],
+                'abi': INTERPRETER['abi'],
+            },
+            'policy': POLICY,
+        }
     if not files or set(files) != FILES:
         return None
     framework = version.get('framework', 'vanilla')
@@ -52,7 +80,31 @@ def syntax(js):
     return clean(esprima.parseScript(js).toDict())
 
 
-def validate_change(previous, files, framework, repair):
+def validate_sandbox(previous, files, framework):
+    from services.builder_rules import check_manifest, check_server
+
+    if not is_sandbox(files):
+        raise ValueError('Sandbox bundle needs index.html, styles.css, app.js, server.js and manifest.json')
+    if not isinstance(files['server.js'], str):
+        raise ValueError('server.js must be text')
+    check_server(files['server.js'])
+    manifest = check_manifest(files['manifest.json'])
+    if framework == 'vanilla' and any(t.type == 'Identifier' and t.value in ('React', 'ReactDOM') for t in esprima.tokenize(files['app.js'])):
+        raise ValueError('Vanilla mode requires plain JavaScript without React APIs')
+    if not previous or not is_sandbox(previous.get('files')):
+        return
+    old = previous['files']
+    if old == files:
+        raise ValueError('Source unchanged. Retest the action or specify the failing step and expected behavior')
+    if (syntax(old['server.js']) == syntax(files['server.js']) and syntax(old['app.js']) == syntax(files['app.js'])
+            and layout(old) == layout(files) and json.dumps(check_manifest(old['manifest.json']), sort_keys=True) == json.dumps(manifest, sort_keys=True)):
+        raise ValueError('Source unchanged. Retest the action or specify the failing step and expected behavior')
+
+
+def validate_change(previous, files, framework, repair, sandbox=False):
+    if sandbox:
+        validate_sandbox(previous, files, framework)
+        return
     tree = syntax(files['app.js'])
     if framework == 'vanilla' and any(t.type=='Identifier' and t.value in ('React','ReactDOM') for t in esprima.tokenize(files['app.js'])):
         raise ValueError('Vanilla mode requires plain JavaScript without React APIs')

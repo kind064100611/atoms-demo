@@ -63,6 +63,19 @@ Draft access is scoped to the originating browser session: the backend issues a 
 | Payment entitlement | `paid` on draft set only after Stripe-verified session matches draft/order/amount/currency/mode | Return URL alone cannot unlock |
 | Pricing | `RESUME_PRICE_CENTS` (default 500), `RESUME_CURRENCY` (default usd), shown before checkout | No invented price; configurable |
 
+## V5 App Sandbox
+
+| Piece | Role | Location |
+| --- | --- | --- |
+| Pinned interpreter | QuickJS-to-Wasm 0.32.0 artifact + sha256 | `app/backend/artifacts/quickjs-0.32.0.wasm`, `interpreter.json` |
+| Runner | Fresh Wasmtime Store per call, fuel/epoch/memory/concurrency limits, bounded JSON ABI | `app/backend/services/builder_runner.py` |
+| Sandbox contract | `AppSandboxBundle` (index.html, styles.css, app.js, server.js, manifest.json), sandbox artifact/digest | `app/backend/services/builder_rules.py`, `builder_versions.py` |
+| Actions | Owner-checked `POST /api/v1/builder/{pid}/actions`, probe-gated promotion, generation-fenced record apply | `app/backend/routers/builder.py` |
+| Preview bridge | `appApi.call` over MessagePort; `server.js` stripped from browser payload; sandbox export | `app/frontend/scripts/{guest,isolated}.mjs`, `src/pages/OfflineFrame.tsx`, `exportRevision.ts` |
+| Tests | Local contract + Chromium Preview suite; legacy V3/V4 suite | `app/backend/test_builder_v5.py`, `test_builder_http.py`, `app/frontend/scripts/sandbox-http.mjs` |
+
+Decision: new **Build my app** projects are `execution: "app-sandbox"`; legacy projects and starters keep the three-file browser runtime. The trusted host process is shared; this is an application-level runtime boundary, not OS isolation.
+
 ## File Tree Plan
 
 - `app/backend/schemas/resume.py`, `services/resume_{common,ai,pdf,payment}.py`, `routers/resume.py`, `routers/resume_webhook.py`

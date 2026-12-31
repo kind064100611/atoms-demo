@@ -109,7 +109,7 @@ function Editor({id}:{id:string}){
       const candidate=await api<Pick<Project,'files'|'records'>>(path+'/generate',job);
       const started=await import('./OfflineFrame').then(m=>m.checkStartup(candidate)).catch(()=>false);
       const updated=await api<Project>(path+'/startup',{...job,started});
-      if(started)activate(updated);else setProject(updated);
+      if(started||updated.execution==='app-sandbox')activate(updated);else setProject(updated);
     }catch(e){
       setText(request);fail(errorDetail(e,'Could not complete this build. Retry the request.'));
       if(p)try{setProject(await api<Project>(path))}catch{/* retain current source */}
