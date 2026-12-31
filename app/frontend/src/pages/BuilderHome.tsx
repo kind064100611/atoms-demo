@@ -39,22 +39,36 @@ function Showcase({index, close}:{index:number;close:()=>void}){
     </Dialog.Content></Dialog.Portal></Dialog.Root>;
 }
 
+const galleryMotion='(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)';
+function galleryScroll(el:HTMLElement,stage:HTMLElement){
+  const pageTop=scrollY+el.getBoundingClientRect().top;
+  const freeHeight=Math.max(0,innerHeight-stage.getBoundingClientRect().height);
+  const pin=Math.min(Math.max(0,Math.floor(pageTop)),Math.floor(freeHeight/2));
+  const finish=pageTop-pin;
+  const runway=Math.round(Math.min(300,Math.max(220,innerHeight*.28)));
+  // Finish the rail at the pinned position without a separate scroll tail.
+  el.style.setProperty('--gallery-pin',`${pin}px`);
+  el.style.setProperty('--gallery-tail',`${freeHeight-pin}px`);
+  const end=Math.min(finish,document.documentElement.scrollHeight-innerHeight);
+  const start=Math.max(0,end-runway);
+  const travel=Math.max(1,end-start);
+  el.style.setProperty('--gallery-runway',`${travel}px`);
+  return {start,travel};
+}
+
 function Gallery(){
   const wrap=useRef<HTMLElement>(null), rail=useRef<HTMLDivElement>(null);
   const [active,setActive]=useState<number|null>(null);
   const position=useRef(0);
   useEffect(()=>{
-    const el=wrap.current!, row=rail.current!;
-    const media=matchMedia('(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)');
+    const el=wrap.current!, row=rail.current!, stage=row.parentElement!;
+    const media=matchMedia(galleryMotion);
     let frame=0;
     function draw(){
       frame=0;
       if(active!==null)return;
       const slots=Array.from(row.children) as HTMLElement[];
       const on=media.matches&&slots.length>0;
-      const stage=el.querySelector('.stage') as HTMLElement|null;
-      if(!stage)return;
-      el.style.paddingBottom=on?`${Math.max(innerHeight*.9,480)}px`:'';
       slots.forEach(slot=>{
         slot.classList.remove('featured');
         slot.style.zIndex='';
@@ -69,11 +83,9 @@ function Gallery(){
       const centers=slots.map(slot=>{const r=slot.getBoundingClientRect();return r.left+r.width/2-currentTx});
       const box=stage.getBoundingClientRect();
       const stageCenter=box.left+box.width/2;
-      // Only the actually scrollable range can advance the rail, so both endpoints align.
-      const scrollable=document.documentElement.scrollHeight-innerHeight;
-      const travel=Math.max(1,Math.min(el.offsetHeight-stage.offsetHeight,scrollable-el.offsetTop));
-      // Hold at the first card until the gallery reaches its sticky position.
-      const progress=Math.max(0,Math.min(1,(scrollY-el.offsetTop)/travel));
+      // Use the gallery's own scroll segment, not a percentage of the whole page.
+      const {start,travel}=galleryScroll(el,stage);
+      const progress=Math.max(0,Math.min(1,(scrollY-start)/travel));
       const last=centers.length-1;
       const t=progress*last;
       const first=centers[0],lastCenter=centers[last];
@@ -99,18 +111,19 @@ function Gallery(){
       stage.style.setProperty('--spot',closeness.toFixed(3));
     }
     const update=()=>{if(!frame)frame=requestAnimationFrame(draw)};
+    const resize=new ResizeObserver(update);
+    resize.observe(stage);
     draw();window.addEventListener('scroll',update);window.addEventListener('resize',update);media.addEventListener('change',update);
-    return ()=>{cancelAnimationFrame(frame);window.removeEventListener('scroll',update);window.removeEventListener('resize',update);media.removeEventListener('change',update)};
+    return ()=>{resize.disconnect();cancelAnimationFrame(frame);window.removeEventListener('scroll',update);window.removeEventListener('resize',update);media.removeEventListener('change',update)};
   },[active]);
   function bringIntoView(index:number){
     const el=wrap.current;if(!el)return;
     const stage=el.querySelector('.stage') as HTMLElement|null;if(!stage)return;
-    const media=matchMedia('(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)');
+    const media=matchMedia(galleryMotion);
     if(!media.matches)return;
-    const scrollable=document.documentElement.scrollHeight-innerHeight;
-    const travel=Math.max(1,Math.min(el.offsetHeight-stage.offsetHeight,scrollable-el.offsetTop));
+    const {start,travel}=galleryScroll(el,stage);
     const progress=index/Math.max(1,demos.length-1);
-    window.scrollTo(0,Math.max(0,Math.min(scrollable,el.offsetTop+travel*progress)));
+    window.scrollTo({top:start+travel*progress,behavior:'instant'});
   }
   function close(){
     const opener=rail.current?.children[active!]?.querySelector<HTMLElement>('.card');
@@ -143,7 +156,7 @@ export default function BuilderHome(){
     const action=sessionStorage.getItem('builder-return');sessionStorage.removeItem('builder-return');
     if(action==='build')void submit();else if(action?.startsWith('/projects'))navigate(action,{replace:true});
   },[user,loading]);
-  return <main className="builder"><div className="sky" data-paused={paused}><div className="harbor-pan"/></div>
+  return <main className="builder"><div className="builder-hero"><div className="sky" data-paused={paused}><div className="harbor-pan"/></div>
     <nav className="topbar"><Brand/><Link to="/projects"><Folder size={19}/> My projects</Link></nav>
     <div className="intro"><h1>What will you build?</h1><p>Describe your idea and turn it into a working app with AI.</p>
       <form onSubmit={e=>{e.preventDefault();void submit()}}><Sparkles size={22}/><textarea ref={input} aria-label="App idea" maxLength={2000} placeholder="Describe the app you want to build..." value={text} onChange={e=>setText(e.target.value)}/>
@@ -157,6 +170,6 @@ export default function BuilderHome(){
         input.current?.focus();
       }}><Icon size={17}/>{label}</button>)}</div>
       <button className="motion" aria-label={paused?'Resume harbor motion':'Pause harbor motion'} onClick={()=>pause(!paused)}>{paused?<Play size={15}/>:<Pause size={15}/>}</button>
-    </div><Gallery/>
+    </div></div><Gallery/>
   </main>;
 }

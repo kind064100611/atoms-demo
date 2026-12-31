@@ -19,6 +19,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 ARTIFACTS = Path(__file__).resolve().parents[1] / 'artifacts'
@@ -749,13 +750,14 @@ class RuntimeSlot:
                     self.counters['rejected_busy'] += 1
                     raise RunnerBlocked()
                 if self.state == 'active':
-                    same = (self.owner == owner and self.session == session and self.app_id == app_id
-                            and self.revision == revision and self.digest == digest
-                            and self.profile_key == profile_key(profile))
+                    same_workspace = (self.owner == owner and self.environment == environment
+                                      and self.session == session)
+                    same = (same_workspace and self.app_id == app_id and self.revision == revision
+                            and self.digest == digest and self.profile_key == profile_key(profile))
                     if same:
                         self.last_activity = time.monotonic()
                         return self._lease()
-                    if self.session != session:
+                    if not same_workspace:
                         self.counters['rejected_busy'] += 1
                         raise RunnerBusy()
                     # Same workspace session switching app or activating a new revision.
@@ -812,16 +814,26 @@ class RuntimeSlot:
                     and self.app_id == app_id and self.lease == generation
                     and (epoch is None or self.epoch == epoch))
 
-    def touch(self, session, generation):
+    @contextmanager
+    def lease_fence(self, owner, environment, session, app_id, generation, epoch):
+        """Keep this lease current until its database transaction settles."""
+        if not self._transition.acquire(False):
+            raise RunnerError('The app runtime lease is changing. Reopen the app before retrying.', 409)
+        try:
+            if not self.lease_current(owner, environment, session, app_id, generation, epoch):
+                raise RunnerError('The app runtime lease changed or was revoked. Reopen the app before retrying.', 409)
+            yield
+        finally:
+            self._transition.release()
+
+    def touch(self, owner, environment, session, app_id, generation):
         with self._lock:
-            if self.state != 'active':
-                raise RunnerError('The app runtime is not open. Reopen the app.', 409)
-            if self.session != session or self.lease != generation:
+            if not self.lease_current(owner, environment, session, app_id, generation):
                 raise RunnerError('The app runtime lease changed. Reopen the app.', 409)
             self.last_activity = time.monotonic()
             return {'generation': self.lease}
 
-    def close(self, session, generation):
+    def close(self, owner, environment, session, app_id, generation):
         if not self._transition.acquire(timeout=TRANSITION_TIMEOUT_S):
             raise RunnerBusy()
         try:
@@ -835,6 +847,8 @@ class RuntimeSlot:
                 if self.lease != generation:
                     # A newer lease replaced the one this caller knew; nothing to close.
                     return {'closed': True, 'revoked': None}
+                if not self.lease_current(owner, environment, session, app_id, generation):
+                    raise RunnerError('The app runtime lease does not match this project.', 409)
             if not self._drain_and_close(wait=True):
                 raise RunnerBlocked()
             with self._lock:

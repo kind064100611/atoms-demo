@@ -70,6 +70,18 @@ async function page(viewport, options = {}, html = 'test.html') {
   const p = await browser.newPage({ viewport, ...options });
   p.setDefaultTimeout(6000);
   p.on('request', r => { if (r.method() === 'POST') requests.push(r.url()); });
+  await p.addInitScript(() => {
+    window.galleryRange = () => {
+      const gallery = document.querySelector('.gallery');
+      const stage = gallery.querySelector('.stage');
+      const pin = parseFloat(getComputedStyle(stage).top) || 0;
+      const pinnedStart = scrollY + gallery.getBoundingClientRect().top - pin;
+      const end = document.documentElement.scrollHeight - innerHeight;
+      const runway = parseFloat(gallery.style.getPropertyValue('--gallery-runway'));
+      if (runway) return { start: Math.max(0, Math.min(end, pinnedStart) - runway), travel: runway };
+      return { start: Math.max(0, pinnedStart), travel: Math.max(1, Math.min(gallery.offsetHeight - stage.offsetHeight, end - pinnedStart)) };
+    };
+  });
   await p.goto(`file://${tmp}/${html}`);
   await p.locator('.rail button').first().waitFor();
   return p;
@@ -82,11 +94,8 @@ const cardsInfo = (p, old = false) => p.evaluate(old => {
   const rail = document.querySelector('.rail');
   const rt = getComputedStyle(rail).transform;
   const railTx = rt && rt !== 'none' ? new DOMMatrixReadOnly(rt).e : 0;
-  const gallery = document.querySelector('.gallery');
-  const stageEl = gallery.querySelector('.stage');
-  const scrollable = document.documentElement.scrollHeight - window.innerHeight;
-  const travel = Math.max(1, Math.min(gallery.offsetHeight - stageEl.offsetHeight, scrollable - gallery.offsetTop));
-  const progress = Math.max(0, Math.min(1, (window.scrollY - gallery.offsetTop) / travel));
+  const { start, travel } = window.galleryRange();
+  const progress = Math.max(0, Math.min(1, (window.scrollY - start) / travel));
   const nodes = old
     ? Array.from(document.querySelectorAll('.rail > button')).map((button, i) => ({ node: button, labelNode: button.querySelector('span'), slot: button, i }))
     : Array.from(document.querySelectorAll('.rail .slot')).map((slot, i) => ({ node: slot.querySelector('.card'), labelNode: slot.querySelector('.card span'), slot, i }));
@@ -147,22 +156,14 @@ async function settle(p) {
 
 async function travelTo(p, fraction) {
   await p.evaluate(f => {
-    const el = document.querySelector('.gallery');
-    const stage = el.querySelector('.stage');
-    const scrollable = document.documentElement.scrollHeight - window.innerHeight;
-    const travel = Math.max(1, Math.min(el.offsetHeight - stage.offsetHeight, scrollable - el.offsetTop));
-    window.scrollTo(0, el.offsetTop + travel * f);
+    const { start, travel } = window.galleryRange();
+    window.scrollTo({ top: start + travel * f, behavior: 'instant' });
   }, fraction);
   await settle(p);
 }
 
 async function travelLength(p) {
-  return p.evaluate(() => {
-    const el = document.querySelector('.gallery');
-    const stage = el.querySelector('.stage');
-    const scrollable = document.documentElement.scrollHeight - window.innerHeight;
-    return Math.max(1, Math.min(el.offsetHeight - stage.offsetHeight, scrollable - el.offsetTop));
-  });
+  return p.evaluate(() => window.galleryRange().travel);
 }
 
 async function wheelSteps(p, deltas, old = false) {
@@ -176,8 +177,18 @@ async function wheelSteps(p, deltas, old = false) {
   return samples;
 }
 
+async function assertCompactHero(p, note) {
+  const { gap, bleed } = await p.evaluate(() => {
+    const bottom = selector => document.querySelector(selector).getBoundingClientRect().bottom;
+    return { gap: bottom('.intro') - bottom('.suggestions'), bleed: bottom('.sky') - bottom('.intro') };
+  });
+  assert.ok(gap >= 18 && gap <= 28, `${note}: short gap below shortcuts (${gap}px)`);
+  assert.ok(Math.abs(bleed) <= 1, `${note}: harbor background ends before the gallery (${bleed}px)`);
+}
+
 // ---------- Desktop gallery (V7-UI01) ----------
 let p = await page({ width: 1440, height: 900 });
+await assertCompactHero(p, 'desktop');
 const titles = await p.locator('.rail .card span').evaluateAll(nodes => nodes.map(n => n.childNodes[0].textContent.trim()));
 assert.deepEqual(titles, expectedOrder, 'showcase order must be Resume -> Calculator -> Snake');
 
@@ -192,9 +203,19 @@ assertEmphasis(info, 'Draftline Résumé Builder', 'start endpoint');
 assertNoClip(info, 'start endpoint');
 assert.ok(Math.abs(info.cards[0].distance) < 30, `first endpoint centered (distance ${info.cards[0].distance})`);
 
+const viewportLayout = page => page.evaluate(() => ({
+  viewport: [innerWidth, innerHeight],
+  page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight],
+  stage: document.querySelector('.stage').offsetHeight,
+  slots: Array.from(document.querySelectorAll('.rail .slot'), slot => [slot.offsetWidth, slot.offsetHeight]),
+}));
+const originalLayout = await viewportLayout(p);
+
 // Live wheel between snap points: forward, then reverse.
 const travel = await travelLength(p);
-const step = Math.max(40, Math.round(travel / 9));
+assert.ok(travel >= 220 && travel <= 300, `compact desktop wheel range (${travel}px)`);
+assert.ok(await p.evaluate(() => document.documentElement.scrollHeight < 1400), 'desktop homepage leaves only a short gallery gutter');
+const step = Math.max(1, Math.floor(travel / 9));
 const down = await wheelSteps(p, Array.from({ length: 9 }, () => step));
 assert.ok(down.at(-1).progress > down[0].progress, 'wheel down advances the sticky travel');
 assert.ok(down.at(-1).progress > 0.8, `wheel steps reach near the end (${down.at(-1).progress})`);
@@ -228,9 +249,11 @@ assert.ok(down[0].railTx - down.at(-1).railTx > 50, 'rail visibly translates');
 // Snap endpoints still land on the right card.
 await travelTo(p, 0.5);
 assertEmphasis(await cardsInfo(p), 'Calculator', 'middle');
+assert.deepEqual(await viewportLayout(p), originalLayout, 'enlarging Calculator leaves the viewport and layout unchanged');
 await travelTo(p, 1);
 info = await cardsInfo(p);
 assertEmphasis(info, 'Snake', 'end endpoint');
+assert.deepEqual(await viewportLayout(p), originalLayout, 'enlarging Snake leaves the viewport and layout unchanged');
 assertNoClip(info, 'end endpoint');
 assert.ok(Math.abs(info.cards[2].distance) < 30, `last endpoint centered (distance ${info.cards[2].distance})`);
 
@@ -260,6 +283,27 @@ await travelTo(p, 0.5);
 assertEmphasis(await cardsInfo(p), 'Calculator', 'reverse middle');
 await travelTo(p, 0);
 assertEmphasis(await cardsInfo(p), 'Draftline Résumé Builder', 'reverse start');
+
+// End the page exactly where the stage reaches its original pin position, with no scroll tail.
+const tall = await page({ width: 1440, height: 1100 });
+await travelTo(tall, 0);
+assertEmphasis(await cardsInfo(tall), 'Draftline Résumé Builder', 'tall desktop entry');
+const tallTravel = await travelLength(tall);
+assert.ok(tallTravel <= 300, `tall desktop retains a short wheel range (${tallTravel}px)`);
+const tail = await tall.evaluate(() => {
+  const gallery = document.querySelector('.gallery');
+  const pin = parseFloat(getComputedStyle(gallery.querySelector('.stage')).top);
+  return document.documentElement.scrollHeight - innerHeight - (scrollY + gallery.getBoundingClientRect().top - pin);
+});
+assert.ok(Math.abs(tail) <= 1, `no scroll tail after the stage pins (${tail}px)`);
+await wheelSteps(tall, [tallTravel + 20]);
+await tall.waitForFunction(() => document.documentElement.scrollHeight - innerHeight - scrollY <= 1);
+assertEmphasis(await cardsInfo(tall), 'Snake', 'tall desktop wheel reaches last card');
+const tallStage = await tall.locator('.stage').boundingBox();
+assert.ok(Math.abs(tallStage.y + tallStage.height / 2 - 550) <= 2, 'stage reaches its original pin position at page bottom');
+await wheelSteps(tall, [40]);
+assert.ok(Math.abs((await tall.locator('.stage').boundingBox()).y - tallStage.y) <= 1, 'further wheel input does not move the stage');
+await tall.close();
 
 // Resize recalculates without losing the single emphasized card.
 await p.setViewportSize({ width: 1200, height: 820 });
@@ -314,6 +358,7 @@ assert.equal(await p.locator('iframe[title="Calculator"]').getAttribute('src'), 
 await p.keyboard.press('Escape');
 await p.locator('iframe').waitFor({ state: 'detached' });
 assert.equal(await p.evaluate(() => document.activeElement?.textContent?.includes('Calculator')), true, 'focus restored to opener card');
+await settle(p); // Wait for the modal's animation-frame focus and scroll restoration.
 // Keyboard access: focus the Snake card and activate with Enter.
 await p.locator('.rail .card').nth(2).focus();
 await p.keyboard.press('Enter');
@@ -402,6 +447,7 @@ await p.close();
 
 // ---------- Mobile fallback ----------
 p = await page({ width: 390, height: 844 });
+await assertCompactHero(p, 'mobile');
 const mobile = await p.evaluate(() => {
   const rail = document.querySelector('.rail');
   const cards = Array.from(document.querySelectorAll('.rail .card'));
@@ -428,6 +474,7 @@ assert.ok(mobile.top[0] < mobile.top[1] && mobile.top[1] < mobile.top[2], 'mobil
 assert.ok(mobile.transforms.every(t => Math.abs(t.scale - 1) < 1e-6 && Math.abs(t.rotation) < 1e-6 && Math.abs(t.ty) < 1e-6), 'no transforms on mobile');
 assert.equal(mobile.featured, 0, 'no featured card on mobile');
 assert.equal(mobile.padding, '', 'no sticky travel padding on mobile');
+assert.equal(await p.locator('.gallery .stage').evaluate(stage => getComputedStyle(stage).paddingBottom), '0px', 'mobile has no fixed bottom gutter');
 const mobileLabels = await p.locator('.suggestions button').evaluateAll(nodes => nodes.map(n => n.textContent.trim()));
 assert.deepEqual(mobileLabels, ['Résumé Builder', 'Calculator', 'Snake'], 'mobile shortcut order');
 const mobilePos = await p.locator('.suggestions button').evaluateAll(nodes => nodes.map(n => ({ top: n.getBoundingClientRect().top, left: n.getBoundingClientRect().left })));

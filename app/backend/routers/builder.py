@@ -3,7 +3,7 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from contextvars import ContextVar
 from time import monotonic
 from typing import Annotated
@@ -142,17 +142,50 @@ def require_sandbox_execution():
         raise HTTPException(409, 'The sandbox runtime is disabled in this deployment. Source, history and export remain available.')
 
 
-async def remember_lease(owner, pid, generation, epoch):
-    """Persist the active lease and its write epoch with the project binding."""
-    async with store(True) as db:
-        row, p = await load(db, owner, pid, lock=True)
+@asynccontextmanager
+async def fenced_store():
+    # A fence entered after reading the row must outlive commit or rollback.
+    with ExitStack() as fence:
+        try:
+            async with store(True) as db:
+                yield db, fence
+        except RunnerError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+
+
+async def settle_write(write):
+    """The transaction task owns its fence even if the HTTP request is cancelled."""
+    task = asyncio.create_task(write)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        def observe_result(done):
+            if not done.cancelled() and done.exception() is not None:
+                logger.info('Interrupted runtime request did not commit: %s', type(done.exception()).__name__)
+        task.add_done_callback(observe_result)
+        raise
+
+
+async def compare_project_body(db, row, owner, pid, p):
+    result = await db.execute(
+        update(Project)
+        .where(Project.project_key == pid, Project.user_id == owner, Project.body == row.body)
+        .values(body=json.dumps(p), updated_at=datetime.now(timezone.utc)))
+    return result.rowcount == 1
+
+
+async def remember_lease(owner, pid, session, lease):
+    """Do not let an obsolete open overwrite the current project's binding."""
+    async with fenced_store() as (db, fence):
+        row, p = await load(db, owner, pid, lease['revision'], lock=True)
         if not is_sandbox_project(p):
-            return
+            raise HTTPException(409, 'This project does not use the backend sandbox.')
+        fence.enter_context(SLOT.lease_fence(owner, environment(), session, pid, lease['generation'], lease['epoch']))
         runtime = binding_for(p, owner, pid)
-        runtime['lease'] = int(generation)
-        runtime['lease_epoch'] = int(epoch)
-        p['runtime'] = runtime
-        row.body = json.dumps(p)
+        runtime['lease'] = lease['generation']
+        runtime['lease_epoch'] = lease['epoch']
+        if not await compare_project_body(db, row, owner, pid, p):
+            raise HTTPException(409, 'The project changed while opening the runtime. Reopen the app.')
 
 
 async def revoke_lease(owner, pid, epoch, generation=None):
@@ -171,7 +204,7 @@ async def revoke_lease(owner, pid, epoch, generation=None):
             runtime['lease'] = 0
             runtime['lease_epoch'] = int(epoch)
             p['runtime'] = runtime
-            row.body = json.dumps(p)
+            await compare_project_body(db, row, owner, pid, p)
     except HTTPException:
         pass
 
@@ -543,14 +576,16 @@ async def revise(pid: str, body: Job, user: Owner):
         turn = last_job(p, body.job)
         if turn['state'] != 'planned':
             raise HTTPException(409, 'This plan is not awaiting generation.')
+        sandbox = is_sandbox_project(p)
+        if sandbox:
+            require_sandbox_execution()
+            if not body.session:
+                raise HTTPException(422, 'A workspace session is required to probe a sandbox candidate.')
         turn.update(state='generating', updated=time())
         turn['events'].append('Generating source')
         row.body = json.dumps(p)
         context = context_for(p, turn['request'])
         context.update(plan=turn['plan'], framework=turn.get('framework','vanilla'), intent=turn.get('intent','preserve'), repair=turn.get('repair'))
-        sandbox = is_sandbox_project(p)
-        if sandbox:
-            require_sandbox_execution()
         previous = context.pop('current')
 
     async def candidate():
@@ -562,8 +597,6 @@ async def revise(pid: str, body: Job, user: Owner):
         saved = spec.model_dump(by_alias=True)
         saved['framework'] = context['framework']
         if sandbox:
-            if not body.session:
-                raise HTTPException(422, 'A workspace session is required to probe a sandbox candidate.')
             # Immutable runtime profile is part of this revision's identity (V6-B08).
             saved['profile'] = runtime_profile()
         saved['digest'] = digest(saved)
@@ -827,37 +860,32 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
     hook = hooks.get('before_action_tx')
     if hook is not None:
         await hook(pid)
-    async with store(True) as db:
-        row, p = await load(db, user.id, pid, lock=True)
-        if not is_sandbox_project(p) or p['revision'] != revision:
-            raise HTTPException(409, 'The active revision changed. Retry the action.')
-        runtime = p.get('runtime') or {}
-        if int(runtime.get('generation', 0)) != generation:
-            raise HTTPException(409, 'The active app generation changed. Retry the action.')
-        if int(runtime.get('lease') or 0) != body.generation or int(runtime.get('lease_epoch') or 0) != lease_epoch:
-            raise HTTPException(409, 'The app runtime lease changed or was revoked. Reopen the app before retrying.')
-        if int(runtime.get('records_generation', 0)) != records_generation:
-            raise HTTPException(409, 'Records changed. Reload the app before retrying.')
-        if not p['versions'] or digest(p['versions'][-1]) != digest(version):
-            raise HTTPException(409, 'The active artifact changed. Retry the action.')
-        after_read = hooks.get('after_fence_read')
-        if after_read is not None:
-            await after_read(pid)
-        # Atomic lease fence: close/switch/probe/idle expiry revokes the slot epoch.
-        if not SLOT.lease_current(user.id, environment(), body.session, pid, body.generation, lease_epoch):
-            raise HTTPException(409, 'The app runtime lease changed or was revoked. Reopen the app before retrying.')
-        # B02: compare-and-swap on the project row is the first write in this transaction.
-        # If anything above changed after our read, the CAS fails and nothing commits.
-        runtime['records_generation'] = records_generation + 1
-        p['runtime'] = runtime
-        new_body = json.dumps(p)
-        cas = await db.execute(
-            update(Project)
-            .where(Project.project_key == pid, Project.user_id == user.id, Project.body == row.body)
-            .values(body=new_body, updated_at=datetime.now(timezone.utc)))
-        if cas.rowcount != 1:
-            raise HTTPException(409, 'The project changed before commit. Reload the app before retrying.')
-        await apply_ops(db, user.id, pid, result['ops'])
+    async def commit_action():
+        async with fenced_store() as (db, fence):
+            row, p = await load(db, user.id, pid, lock=True)
+            if not is_sandbox_project(p) or p['revision'] != revision:
+                raise HTTPException(409, 'The active revision changed. Retry the action.')
+            runtime = p.get('runtime') or {}
+            if int(runtime.get('generation', 0)) != generation:
+                raise HTTPException(409, 'The active app generation changed. Retry the action.')
+            if int(runtime.get('lease') or 0) != body.generation or int(runtime.get('lease_epoch') or 0) != lease_epoch:
+                raise HTTPException(409, 'The app runtime lease changed or was revoked. Reopen the app before retrying.')
+            if int(runtime.get('records_generation', 0)) != records_generation:
+                raise HTTPException(409, 'Records changed. Reload the app before retrying.')
+            if not p['versions'] or digest(p['versions'][-1]) != digest(version):
+                raise HTTPException(409, 'The active artifact changed. Retry the action.')
+            after_read = hooks.get('after_fence_read')
+            if after_read is not None:
+                await after_read(pid)
+            fence.enter_context(SLOT.lease_fence(user.id, environment(), body.session, pid, body.generation, lease_epoch))
+            # Compare-and-swap is the first write; the lease fence stays held through COMMIT.
+            runtime['records_generation'] = records_generation + 1
+            p['runtime'] = runtime
+            if not await compare_project_body(db, row, user.id, pid, p):
+                raise HTTPException(409, 'The project changed before commit. Reload the app before retrying.')
+            await apply_ops(db, user.id, pid, result['ops'])
+
+    await settle_write(commit_action())
     return {'status': result['status'], 'body': result['body']}
 
 
@@ -897,7 +925,7 @@ async def runtime_open(pid: str, body: RuntimeOpen, user: Owner):
             profile, source, manifest)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
-    await remember_lease(user.id, pid, lease['generation'], lease['epoch'])
+    await settle_write(remember_lease(user.id, pid, body.session, lease))
     if previous is not None and (previous['owner'] != user.id or previous['app_id'] != pid):
         # Switching apps/sessions: durably revoke the previous project's lease epoch.
         await revoke_lease(previous['owner'], previous['app_id'], lease['epoch'], previous['lease'])
@@ -909,7 +937,7 @@ async def runtime_renew(pid: str, body: RuntimeLease, user: Owner):
     async with store() as db:
         await load(db, user.id, pid)
     try:
-        return SLOT.touch(body.session, body.generation)
+        return SLOT.touch(user.id, environment(), body.session, pid, body.generation)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
 
@@ -919,7 +947,7 @@ async def runtime_close(pid: str, body: RuntimeLease, user: Owner):
     async with store() as db:
         await load(db, user.id, pid)
     try:
-        result = await asyncio.to_thread(SLOT.close, body.session, body.generation)
+        result = await asyncio.to_thread(SLOT.close, user.id, environment(), body.session, pid, body.generation)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
     if result.get('revoked') == body.generation:

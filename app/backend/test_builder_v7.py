@@ -11,10 +11,12 @@ import threading
 import time
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.sql.dml import Update
 
 os.environ.setdefault('ENVIRONMENT', 'dev')
 os.environ['BUILDER_SANDBOX_ROLLOUT'] = 'true'
@@ -189,13 +191,81 @@ async def run(folder):
             b.hooks['before_action_tx'] = None
         print('R03: A paused after guest execution, switch A->B without revision change, A rejected 409 and wrote nothing; stale close left B usable')
 
+        # Pause after the final lease check, rather than before the action transaction.
+        lease_a = await open_lease(client, a['id'], sess_a, 1)
+        checked, finish_write, committed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        execute, commit = AsyncSession.execute, AsyncSession.commit
+        writer = None
+
+        async def pause_cas(self, statement, *args, **kwargs):
+            nonlocal writer
+            if writer is None and isinstance(statement, Update) and statement.table.name == 'builder_projects':
+                writer = self
+                checked.set()
+                await finish_write.wait()
+            return await execute(self, statement, *args, **kwargs)
+
+        async def observe_commit(self):
+            await commit(self)
+            if self is writer:
+                committed.set()
+
+        with patch.object(AsyncSession, 'execute', pause_cas), patch.object(AsyncSession, 'commit', observe_commit):
+            pending = asyncio.create_task(act(client, a['id'], sess_a, lease_a, 'create_task',
+                                              {'title': 'commit before switching'}, 1))
+            try:
+                await asyncio.wait_for(checked.wait(), 5)
+                # Cancellation must not release the fence while the database operation can still land.
+                pending.cancel()
+                result = await asyncio.gather(pending, return_exceptions=True)
+                assert isinstance(result[0], asyncio.CancelledError), result
+                await open_lease(client, bproj['id'], sess_a, 1, expected=503)
+                assert tele()['active']['app'] == a['id']
+            finally:
+                finish_write.set()
+                if not pending.done():
+                    await asyncio.gather(pending, return_exceptions=True)
+            await asyncio.wait_for(committed.wait(), 5)
+        lease_b = await open_lease(client, bproj['id'], sess_a, 1)
+        assert any(r['values'].get('text') == 'commit before switching' for r in await rows(a['id']))
+        wrong_lease = {'session': sess_a, 'generation': lease_b['generation']}
+        for endpoint in ('close', 'renew'):
+            await call(client, 'POST', f"/api/v1/builder/{a['id']}/runtime/{endpoint}", wrong_lease, expected=409)
+        assert tele()['active']['app'] == bproj['id']
+
+        # A delayed open must not persist over a newer lease for the same app.
+        delayed, complete = asyncio.Event(), asyncio.Event()
+        remember = b.remember_lease
+
+        async def delay_remember(owner, pid, session, lease):
+            if pid == a['id'] and not delayed.is_set():
+                delayed.set()
+                await complete.wait()
+            return await remember(owner, pid, session, lease)
+
+        with patch.object(b, 'remember_lease', delay_remember):
+            first_open = asyncio.create_task(client.post(f"/api/v1/builder/{a['id']}/runtime/open",
+                                                         json={'session': sess_a, 'revision': 1}))
+            try:
+                await asyncio.wait_for(delayed.wait(), 5)
+                await open_lease(client, bproj['id'], sess_a, 1)
+                current_a = await open_lease(client, a['id'], sess_a, 1)
+            finally:
+                complete.set()
+            obsolete = await first_open
+        assert obsolete.status_code == 409, obsolete.text
+        assert (await body_of(a['id']))['runtime']['lease'] == current_a['generation']
+        assert (await act(client, a['id'], sess_a, current_a, 'create_task', {'title': 'current lease'}, 1))['status'] == 201
+        print('Late commit/open checks: switch stays blocked until commit settles; wrong-App renew/close and outdated open rejected')
+
         # ---------------- R04: workspace session is required and checked before any drain ----------------
         lease_a = await open_lease(client, a['id'], sess_a, 1)
         job = await plan_job(client, bproj['id'], 1, 'edit title')
+        fixture.systems.pop('edit title', None)
         missing = await client.post(f"/api/v1/builder/{bproj['id']}/generate",
                                     json={'job': job, 'revision': 1})
         assert missing.status_code == 422, missing.text
-        job = await plan_job(client, bproj['id'], 1, 'edit title')
+        assert 'edit title' not in fixture.systems and (await body_of(bproj['id']))['messages'][-1]['state'] == 'planned'
         wrong = await client.post(f"/api/v1/builder/{bproj['id']}/generate",
                                   json={'job': job, 'revision': 1, 'session': sess_b})
         assert wrong.status_code == 503, wrong.text
