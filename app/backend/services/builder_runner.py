@@ -1,13 +1,21 @@
 """Internal trusted Runner for generated App backend source.
 
 Generated `server.js` is data for the pinned QuickJS-to-Wasm interpreter; it is
-never executed by Python, Node, Chromium or the visitor browser. Each call uses
-a fresh Wasmtime Store (fresh linear memory and JS heap) and the host applies
-record mutations later inside a fenced datastore transaction.
+never executed by Python, Node, Chromium or the visitor browser.
+
+A single runtime slot (empty -> opening -> active -> draining -> empty) exists
+for the whole trust boundary: at most one Wasmtime Store / QuickJS context for
+a generated App may be alive at any moment, across every App, user, tab and
+request served by this backend process. The compiled interpreter module may
+stay loaded. Deployment topology (one uvicorn process, one worker) is verified
+elsewhere; multi-worker deployments must not enable the sandbox rollout flag.
 """
 import asyncio
 import hashlib
 import json
+import math
+import os
+import re
 import threading
 import time
 import uuid
@@ -29,11 +37,35 @@ POLICY = {
     'max_output_bytes': 24 * 1024,
     'max_ops': 64,
     'max_records': 200,
-    'max_concurrency': 4,
-    'queue_timeout_s': 1.0,
     'max_actions': 32,
 }
 
+# V5 revisions were hashed with this exact profile (no mount contract key).
+V5_POLICY = {k: v for k, v in POLICY.items() if k not in ('max_concurrency', 'queue_timeout_s')}
+V5_POLICY.update(fuel=300_000_000, deadline_ms=500, memory_bytes=32 * 1024 * 1024,
+                 runtime_memory_bytes=16 * 1024 * 1024, max_stack_bytes=512 * 1024,
+                 max_source_bytes=64 * 1024, max_input_bytes=24 * 1024, max_records_bytes=96 * 1024,
+                 max_output_bytes=24 * 1024, max_ops=64, max_records=200, max_actions=32)
+_V5_INTERPRETER = {'name': INTERPRETER['name'], 'version': INTERPRETER['version'],
+                   'sha256': INTERPRETER['sha256'], 'abi': INTERPRETER['abi']}
+V5_PROFILE = {'interpreter': _V5_INTERPRETER, 'policy': V5_POLICY}
+
+
+def runtime_profile():
+    return {
+        'interpreter': dict(_V5_INTERPRETER),
+        'policy': dict(POLICY),
+        'mount': 'flat-files-v1',
+    }
+
+
+def profile_key(profile):
+    return json.dumps(profile, sort_keys=True, separators=(',', ':'))
+
+
+TICK_MS = 5
+IDLE_EPOCH_TICKS = 10 ** 9
+DRAIN_TIMEOUT_S = 2.0
 PRELUDE = r"""
 var __ops = [];
 var __records = [];
@@ -110,11 +142,6 @@ function __invoke(actionJson, inputJson) {
 ACTION_NAME = r'^[a-z][a-z0-9_]{0,47}$'
 UUID_PATTERN = r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[a-f][0-9a-f]{3}-[0-9a-f]{12}$'
 
-_engine = None
-_module = None
-_engine_lock = threading.Lock()
-_slots = threading.BoundedSemaphore(POLICY['max_concurrency'])
-
 
 class RunnerError(Exception):
     def __init__(self, message, status=500):
@@ -124,7 +151,19 @@ class RunnerError(Exception):
 
 class RunnerBusy(RunnerError):
     def __init__(self):
-        super().__init__('Runner is busy', 503)
+        super().__init__('The sandbox runtime is busy with another action. Retry shortly.', 503)
+
+
+class RunnerBlocked(RunnerError):
+    def __init__(self):
+        super().__init__('The previous sandbox runtime could not be confirmed disposed. Restart the backend before opening another app.', 503)
+
+
+_engine = None
+_module = None
+_engine_lock = threading.Lock()
+_ticker_started = False
+_ticker_lock = threading.Lock()
 
 
 def _load():
@@ -145,7 +184,32 @@ def _load():
         engine = wasmtime.Engine(config)
         _engine = engine
         _module = wasmtime.Module(engine, WASM_PATH.read_bytes())
+        _start_ticker(engine)
         return _engine, _module
+
+
+def _start_ticker(engine):
+    global _ticker_started
+    with _ticker_lock:
+        if _ticker_started:
+            return
+        _ticker_started = True
+
+    def loop():
+        # One trusted ticker bumps the shared Engine epoch; each invocation sets
+        # its own relative deadline, so one call's deadline cannot interrupt another.
+        while True:
+            time.sleep(TICK_MS / 1000.0)
+            try:
+                engine.increment_epoch()
+            except Exception:
+                return
+            try:
+                SLOT.expire_idle()
+            except Exception:
+                pass
+
+    threading.Thread(target=loop, name='builder-epoch', daemon=True).start()
 
 
 def ensure_binding(environment, owner_id, app_id):
@@ -155,161 +219,205 @@ def ensure_binding(environment, owner_id, app_id):
         'owner_id': owner_id,
         'app_id': app_id,
         'generation': 0,
+        'records_generation': 0,
     }
 
 
-def _wasm_call(store, mem, engine, module, source, payload):
-    """Run one invocation in a fresh Store. Returns parsed guest JSON."""
-    import wasmtime
+# ---------------------------------------------------------------- input guards
 
-    linker = wasmtime.Linker(engine)
-    heap_capture = {'out': b''}
-
-    def abort(*args):
-        raise RunnerError(f'Guest abort {args}', 500)
-
-    def fd_write(caller, fd, iov, iovcnt, pnum):
+def clean_json(value, depth=0):
+    """Reject non-finite numbers and non-UTF-8 encodable strings before execution."""
+    if depth > 12:
+        raise RunnerError('Action input is nested too deeply', 422)
+    if value is None or isinstance(value, bool) or isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise RunnerError('Action input contains a non-finite number', 422)
+        return value
+    if isinstance(value, str):
         try:
-            data = mem.read(store, iov, iov + 8)
-            ptr = int.from_bytes(data[:4], 'little')
-            ln = int.from_bytes(data[4:8], 'little')
-            if heap_capture['out'] is None or len(heap_capture['out']) > 4096:
-                return 0
-            heap_capture['out'] += mem.read(store, ptr, ptr + min(ln, 512))
-        except Exception:
-            pass
-        return 0
+            value.encode('utf-8')
+        except UnicodeEncodeError:
+            raise RunnerError('Action input contains invalid Unicode', 422) from None
+        return value
+    if isinstance(value, list):
+        return [clean_json(v, depth + 1) for v in value]
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise RunnerError('Action input keys must be strings', 422)
+            try:
+                k.encode('utf-8')
+            except UnicodeEncodeError:
+                raise RunnerError('Action input contains invalid Unicode', 422) from None
+            out[k] = clean_json(v, depth + 1)
+        return out
+    raise RunnerError('Action input contains an unsupported value', 422)
 
-    def resize(caller, want):
+
+def encode_json(value):
+    try:
+        return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    except (ValueError, UnicodeEncodeError):
+        raise RunnerError('Action input contains invalid Unicode or non-finite numbers', 422) from None
+
+
+# --------------------------------------------------------------- guest handles
+
+class _Guest:
+    """One live Store + QuickJS runtime/context bound to a source and policy."""
+
+    def __init__(self, source, policy):
+        import wasmtime
+
+        engine, module = _load()
+        self.policy = policy
+        self.closed = False
+        store = wasmtime.Store(engine)
+        store.set_limits(memory_size=policy['memory_bytes'])
+        store.set_fuel(policy['fuel'])
+        store.set_epoch_deadline(IDLE_EPOCH_TICKS)
+        mem_imp = next(i for i in module.imports if i.module == 'a' and i.name == 'a')
+        mem = wasmtime.Memory(store, wasmtime.MemoryType(
+            wasmtime.Limits(mem_imp.type.limits.min, mem_imp.type.limits.max)))
+        self.store = store
+        self.mem = mem
+        self.rt = 0
+        self.ctx = 0
+        self.ex = None
+        self.aborted = None
         try:
-            pages = max(1, (int(want) + 65535) // 65536)
-            prev = mem.grow(store, pages)
-            return 1 if prev >= 0 else 0
+            self._wire(engine, module, mem, store)
+            self._evaluate(PRELUDE, '<prelude>')
+            self._evaluate(source, 'server.js')
         except Exception:
+            self.dispose()
+            raise
+
+    def _wire(self, engine, module, mem, store):
+        import wasmtime
+
+        flags = {'aborted': None}
+
+        def abort(*args):
+            flags['aborted'] = 'Guest aborted'
+            raise RunnerError('Guest aborted', 500)
+
+        def fd_write(caller, fd, iov, iovcnt, pnum):
+            try:
+                data = mem.read(store, iov, iov + 8)
+                ptr = int.from_bytes(data[:4], 'little')
+                ln = int.from_bytes(data[4:8], 'little')
+                if ln > 4096:
+                    return 0
+                mem.read(store, ptr, ptr + ln)
+            except Exception:
+                pass
             return 0
 
-    def localtime(caller, secs, ptr):
-        try:
-            t = time.localtime(int(secs))
-            vals = [t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon - 1, t.tm_year - 1900, (t.tm_wday + 1) % 7, t.tm_yday - 1]
-            for i, v in enumerate(vals):
-                mem.write(store, int(v).to_bytes(4, 'little'), ptr + i * 4)
-        except Exception:
-            pass
+        def resize(caller, want):
+            try:
+                pages = max(1, (int(want) + 65535) // 65536)
+                prev = mem.grow(store, pages)
+                return 1 if prev >= 0 else 0
+            except Exception:
+                return 0
 
-    def tz(caller, a, b, c, d):
-        try:
-            mem.write(store, (0).to_bytes(4, 'little'), b)
-            mem.write(store, (0).to_bytes(4, 'little'), d)
-        except Exception:
-            pass
+        def localtime(caller, secs, ptr):
+            try:
+                t = time.localtime(int(secs))
+                vals = [t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon - 1,
+                        t.tm_year - 1900, (t.tm_wday + 1) % 7, t.tm_yday - 1]
+                for i, v in enumerate(vals):
+                    mem.write(store, int(v).to_bytes(4, 'little'), ptr + i * 4)
+            except Exception:
+                pass
 
-    def clock(caller, *args):
-        return 70
+        def tz(caller, a, b, c, d):
+            try:
+                mem.write(store, (0).to_bytes(4, 'little'), b)
+                mem.write(store, (0).to_bytes(4, 'little'), d)
+            except Exception:
+                pass
 
-    def now(caller):
-        return time.time() * 1000.0
+        host = {
+            'b': abort, 'c': fd_write, 'd': lambda *a: 52, 'e': lambda *a: 0, 'f': lambda *a: 0,
+            'g': lambda *a: 0, 'h': lambda *a: 0, 'i': lambda *a: 0, 'j': lambda *a: 0,
+            'k': resize, 'l': lambda *a: None, 'm': localtime, 'n': tz, 'o': lambda *a: 70,
+            'p': lambda caller: time.time() * 1000.0, 'q': abort, 'r': lambda *a: None,
+            's': lambda *a: 0, 't': lambda *a: None,
+        }
+        linker = wasmtime.Linker(engine)
+        for name, fn in host.items():
+            imp = next(i for i in module.imports if i.module == 'a' and i.name == name)
+            linker.define(store, 'a', name, wasmtime.Func(store, imp.type, fn, access_caller=True))
+        linker.define(store, 'a', 'a', mem)
+        inst = linker.instantiate(store, module)
+        ex = inst.exports(store)
+        self.ex = ex
+        ex['u'](store)
+        self.rt = ex['K'](store)
+        ex['y'](store, self.rt, self.policy['runtime_memory_bytes'])
+        ex['D'](store, self.rt, self.policy['max_stack_bytes'])
+        self.ctx = ex['N'](store, self.rt, 0)
+        self.aborted = flags
+        self._flags = flags
 
-    def callfn(caller, *args):
-        return 0
-
-    host = {
-        'b': abort, 'c': fd_write, 'd': lambda *a: 52, 'e': lambda *a: 0, 'f': lambda *a: 0,
-        'g': lambda *a: 0, 'h': lambda *a: 0, 'i': lambda *a: 0, 'j': lambda *a: 0,
-        'k': resize, 'l': lambda *a: None, 'm': localtime, 'n': tz, 'o': clock,
-        'p': now, 'q': abort, 'r': lambda *a: None, 's': callfn, 't': lambda *a: None,
-    }
-    for name, fn in host.items():
-        imp = next(i for i in module.imports if i.module == 'a' and i.name == name)
-        linker.define(store, 'a', name, wasmtime.Func(store, imp.type, fn, access_caller=True))
-    linker.define(store, 'a', 'a', mem)
-    inst = linker.instantiate(store, module)
-    ex = inst.exports(store)
-
-    def rd(ptr, limit=1_000_000):
-        data = mem.read(store, ptr, ptr + limit)
+    def _read_string(self, ptr, limit=1_000_000):
+        data = self.mem.read(self.store, ptr, ptr + limit)
         i = data.find(b'\0')
         return bytes(data[:i if i >= 0 else len(data)])
 
-    def alloc(text):
+    def _alloc(self, text):
         b = text.encode('utf-8')
-        p = ex['v'](store, len(b) + 1)
+        p = self.ex['v'](self.store, len(b) + 1)
         if p == 0:
-            raise RunnerError('Guest allocation failed')
-        mem.write(store, b + b'\0', p)
+            raise RunnerError('Guest allocation failed', 500)
+        self.mem.write(self.store, b + b'\0', p)
         return p, len(b)
 
-    def evaluate(ctx, code, name):
-        cp, clen = alloc(code)
-        np, _ = alloc(name)
-        res = ex['pa'](store, ctx, cp, clen, np, 0, 0)
-        err = ex['na'](store, ctx, res)
-        if err:
-            ep = ex['oa'](store, ctx, err)
-            message = rd(ep, 4096).decode('utf-8', 'replace')[:300]
-            ex['S'](store, ctx, ep)
-            ex['P'](store, ctx, res)
-            ex['M'](store, cp)
-            ex['M'](store, np)
-            raise RunnerError(f'Guest exception: {message}', 500)
-        ptr = ex['$'](store, ctx, res)
-        text = rd(ptr, POLICY['max_output_bytes'] + 1).decode('utf-8', 'replace')
-        ex['S'](store, ctx, ptr)
-        ex['P'](store, ctx, res)
-        ex['M'](store, cp)
-        ex['M'](store, np)
-        return text
-
-    ex['u'](store)
-    rt = ex['K'](store)
-    ctx = 0
-    try:
-        ex['y'](store, rt, POLICY['runtime_memory_bytes'])
-        ex['D'](store, rt, POLICY['max_stack_bytes'])
-        ctx = ex['N'](store, rt, 0)
-        evaluate(ctx, PRELUDE, '<prelude>')
-        evaluate(ctx, source, 'server.js')
-        evaluate(ctx, f'__records = JSON.parse({json.dumps(json.dumps(payload["records"]))});', '<records>')
-        call = (
-            f'__invoke({json.dumps(json.dumps(payload["action"]))}, '
-            f'{json.dumps(json.dumps(payload["input"]))})'
-        )
-        text = evaluate(ctx, call, '<action>')
-        if len(text.encode('utf-8')) > POLICY['max_output_bytes']:
-            raise RunnerError('Guest output exceeded limit', 500)
+    def _evaluate(self, code, name):
+        cp, clen = self._alloc(code)
+        np, _ = self._alloc(name)
         try:
-            data = json.loads(text)
-        except ValueError:
-            raise RunnerError('Guest returned invalid JSON', 500) from None
-        return data
-    finally:
-        if ctx:
-            ex['O'](store, ctx)
-        ex['L'](store, rt)
+            res = self.ex['pa'](self.store, self.ctx, cp, clen, np, 0, 0)
+            err = self.ex['na'](self.store, self.ctx, res)
+            if err:
+                ep = self.ex['oa'](self.store, self.ctx, err)
+                message = self._read_string(ep, 4096).decode('utf-8', 'replace')[:300]
+                self.ex['S'](self.store, self.ctx, ep)
+                self.ex['P'](self.store, self.ctx, res)
+                raise RunnerError(f'Guest exception: {message}', 500)
+            ptr = self.ex['$'](self.store, self.ctx, res)
+            text = self._read_string(ptr, self.policy['max_output_bytes'] + 1).decode('utf-8', 'replace')
+            self.ex['S'](self.store, self.ctx, ptr)
+            self.ex['P'](self.store, self.ctx, res)
+            return text
+        finally:
+            self.ex['M'](self.store, cp)
+            self.ex['M'](self.store, np)
 
+    def call(self, action, payload, records):
+        """Apply a fresh fuel/deadline budget, snapshot records and invoke one action."""
+        import wasmtime
 
-def _run(source, payload):
-    engine, module = _load()
-    import wasmtime
-
-    if not _slots.acquire(timeout=POLICY['queue_timeout_s']):
-        raise RunnerBusy()
-    try:
-        store = wasmtime.Store(engine)
-        store.set_fuel(POLICY['fuel'])
-        store.set_epoch_deadline(10**9)
-        store.set_limits(memory_size=POLICY['memory_bytes'])
-        mem_imp = next(i for i in module.imports if i.module == 'a' and i.name == 'a')
-        mem = wasmtime.Memory(
-            store,
-            wasmtime.MemoryType(wasmtime.Limits(mem_imp.type.limits.min, mem_imp.type.limits.max)),
-        )
-        store.set_epoch_deadline(1)
-        timer = threading.Timer(POLICY['deadline_ms'] / 1000.0, engine.increment_epoch)
-        timer.daemon = True
-        timer.start()
+        self.store.set_fuel(self.policy['fuel'])
+        ticks = max(1, int(math.ceil(self.policy['deadline_ms'] / TICK_MS)))
+        self.store.set_epoch_deadline(ticks)
         try:
-            return _wasm_call(store, mem, engine, module, source, payload)
+            self._evaluate(
+                f'__ops = []; __records = JSON.parse({json.dumps(encode_json(records))});', '<records>')
+            call = (f'__invoke({json.dumps(encode_json(action))}, '
+                    f'{json.dumps(encode_json(payload))})')
+            text = self._evaluate(call, '<action>')
+            if len(text.encode('utf-8')) > self.policy['max_output_bytes']:
+                raise RunnerError('Guest output exceeded limit', 500)
+            try:
+                return json.loads(text)
+            except ValueError:
+                raise RunnerError('Guest returned invalid JSON', 500) from None
         except wasmtime.Trap as exc:
             trap = getattr(exc, 'trap_code', None)
             code = getattr(trap, 'name', '') or 'TRAP'
@@ -317,11 +425,35 @@ def _run(source, payload):
         except wasmtime.WasmtimeError as exc:
             raise RunnerError(f'Guest failed: {type(exc).__name__}', 500) from None
         finally:
-            timer.cancel()
-            timer.join(timeout=1)
-            store.close()
-    finally:
-        _slots.release()
+            if not self.closed:
+                try:
+                    self.store.set_epoch_deadline(IDLE_EPOCH_TICKS)
+                except Exception:
+                    pass
+
+    def dispose(self):
+        """Release the context and Store explicitly. Returns True only when confirmed."""
+        if self.closed:
+            return True
+        cleanup_error = None
+        try:
+            if self.ctx and self.ex is not None:
+                self.ex['O'](self.store, self.ctx)
+            if self.rt and self.ex is not None:
+                self.ex['L'](self.store, self.rt)
+        except Exception as exc:
+            # After a trap the JS runtime objects may be unusable; closing the Store is still definitive.
+            cleanup_error = exc
+        finally:
+            self.ctx = 0
+            self.rt = 0
+            self.ex = None
+        self.store.close()
+        self.closed = True
+        if cleanup_error is not None:
+            # The Store is closed; there is no live guest left to leak.
+            pass
+        return True
 
 
 def _valid_result(result):
@@ -332,6 +464,10 @@ def _valid_result(result):
         raise RunnerError('Guest status is invalid', 500)
     if not isinstance(result['body'], dict):
         raise RunnerError('Guest body must be an object', 500)
+    try:
+        encode_json(result['body'])
+    except RunnerError:
+        raise RunnerError('Guest body is not encodable JSON', 500) from None
     return {'status': status, 'body': result['body']}
 
 
@@ -343,8 +479,12 @@ def _valid_ops(ops):
         if not isinstance(op, dict) or op.get('op') not in {'create', 'update', 'delete'}:
             raise RunnerError('Guest mutation is invalid', 500)
         ident = op.get('id')
-        if not isinstance(ident, str) or not uuid.UUID(ident).hex or len(ident) != 36:
+        if not isinstance(ident, str) or len(ident) != 36:
             raise RunnerError('Guest record id is invalid', 500)
+        try:
+            uuid.UUID(ident)
+        except ValueError:
+            raise RunnerError('Guest record id is invalid', 500) from None
         values = op.get('values') or {}
         if not isinstance(values, dict) or len(values) > 32:
             raise RunnerError('Guest mutation values are invalid', 500)
@@ -372,7 +512,7 @@ def _manifest_actions(manifest):
     if not isinstance(actions, list) or not 1 <= len(actions) <= POLICY['max_actions']:
         raise RunnerError('Manifest actions are invalid', 422)
     for name in actions:
-        if not isinstance(name, str) or not __import__('re').match(ACTION_NAME, name):
+        if not isinstance(name, str) or not re.match(ACTION_NAME, name):
             raise RunnerError('Manifest action name is invalid', 422)
     if len(set(actions)) != len(actions):
         raise RunnerError('Manifest actions must be unique', 422)
@@ -392,55 +532,386 @@ def _snapshot(records):
     return out
 
 
-def invoke_sync(source, manifest, records, action, payload):
+def validate_source(source):
     if not isinstance(source, str) or len(source.encode('utf-8')) > POLICY['max_source_bytes']:
         raise RunnerError('Server source exceeds limit', 413)
+    try:
+        source.encode('utf-8')
+    except UnicodeEncodeError:
+        raise RunnerError('Server source is not valid UTF-8', 422) from None
+    return source
+
+
+def validate_dispatch(source, manifest, action, payload, records):
+    validate_source(source)
     actions = _manifest_actions(manifest)
     if not isinstance(action, str) or action not in actions:
         raise RunnerError('Unknown action', 404)
     if not isinstance(payload, dict):
         raise RunnerError('Action input must be an object', 422)
-    input_text = json.dumps(payload, ensure_ascii=False, separators=(',', ':'))
-    if len(input_text.encode('utf-8')) > POLICY['max_input_bytes']:
+    payload = clean_json(payload)
+    if len(encode_json(payload).encode('utf-8')) > POLICY['max_input_bytes']:
         raise RunnerError('Action input exceeds limit', 413)
     snapshot = _snapshot(records)
-    snapshot_text = json.dumps(snapshot, ensure_ascii=False, separators=(',', ':'))
-    if len(snapshot_text.encode('utf-8')) > POLICY['max_records_bytes']:
+    if len(encode_json(snapshot).encode('utf-8')) > POLICY['max_records_bytes']:
         raise RunnerError('Record snapshot exceeds limit', 413)
-    data = _run(source, {'action': action, 'input': payload, 'records': snapshot})
-    if isinstance(data, dict) and 'error' in data:
-        raise RunnerError('Action failed in guest: ' + str(data['error'])[:160], 500)
-    result = _valid_result(data.get('result') if isinstance(data, dict) else None)
-    ops = _valid_ops(data.get('ops', []) if isinstance(data, dict) else [])
-    return {'status': result['status'], 'body': result['body'], 'ops': ops}
+    return snapshot
 
 
-async def invoke_active(source, manifest, records, action, payload):
-    return await asyncio.to_thread(invoke_sync, source, manifest, records, action, payload)
+# ------------------------------------------------------------------ single slot
 
+class RuntimeSlot:
+    """The one and only live generated-App Wasmtime Store in this deployment."""
 
-def probe_sync(source, manifest, actions):
-    """Probe candidate source in a fresh Store with synthetic records only."""
-    if not isinstance(source, str) or len(source.encode('utf-8')) > POLICY['max_source_bytes']:
-        raise RunnerError('Server source exceeds limit', 413)
-    declared = _manifest_actions(manifest)
-    checked = []
-    for action in actions:
-        if action not in declared:
-            raise RunnerError('Action not declared in manifest', 422)
-        checked.append(action)
-    synthetic = [
-        {'id': '00000000-0000-4000-8000-000000000001', 'version': 1, 'values': {'text': 'probe', 'done': 'no'}},
-    ]
-    for action in checked:
-        data = _run(source, {'action': action, 'input': {}, 'records': synthetic})
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._action = threading.Lock()
+        self.state = 'empty'
+        self.owner = None
+        self.session = None
+        self.app_id = None
+        self.environment = None
+        self.lease = 0
+        self.revision = 0
+        self.digest = ''
+        self.profile_key = ''
+        self._guest = None
+        self.source = None
+        self._manifest = None
+        self.policy = None
+        self.last_activity = 0.0
+        self.counters = dict(
+            live_stores=0, peak_active_stores=0, stores_created=0, stores_disposed=0,
+            opens=0, closes=0, teardown_ok=0, teardown_failed=0, rejected_busy=0,
+            rejected_stale=0, idle_expired=0, probes=0, trap_reopens=0)
+        self.hooks = {}
+
+    # -- telemetry
+    def telemetry(self):
+        with self._lock:
+            live = self.counters['live_stores']
+            return {
+                **self.counters,
+                'state': self.state,
+                'active': None if self.state != 'active' else {
+                    'app': self.app_id, 'revision': self.revision, 'lease': self.lease,
+                    'session': hashlib.sha256(str(self.session).encode()).hexdigest()[:12],
+                },
+            }
+
+    def _opened_store(self):
+        self.counters['stores_created'] += 1
+        self.counters['live_stores'] += 1
+        self.counters['peak_active_stores'] = max(
+            self.counters['peak_active_stores'], self.counters['live_stores'])
+
+    def _dispose_guest(self):
+        """Dispose the current guest. Returns True when confirmed."""
+        guest = self._guest
+        if guest is None:
+            return True
+        hook = self.hooks.get('before_dispose')
+        if hook is not None:
+            try:
+                hook()
+            except Exception:
+                self.counters['teardown_failed'] += 1
+                return False
+        try:
+            guest.dispose()
+        except Exception:
+            self.counters['teardown_failed'] += 1
+            # The store may still be alive: never decrement live_stores or mark empty.
+            return False
+        self._guest = None
+        self.counters['stores_disposed'] += 1
+        self.counters['live_stores'] = max(0, self.counters['live_stores'] - 1)
+        self.counters['teardown_ok'] += 1
+        return True
+
+    def recover(self):
+        """Retry disposal after a failed teardown; only then may a new Store open."""
+        with self._lock:
+            if self.state != 'failed':
+                return self.state
+            if not self._dispose_guest():
+                return self.state
+            self.state = 'empty'
+            self.owner = self.session = self.app_id = self.environment = None
+            self.source = None
+            self._manifest = None
+            self.revision = 0
+            self.digest = ''
+            self.profile_key = ''
+            return self.state
+
+    def _new_guest(self, source, policy):
+        guest = _Guest(source, policy)
+        self._opened_store()
+        return guest
+
+    def _drain_and_close(self, wait=True):
+        """Fence new actions, wait for the in-flight action, dispose. Caller holds nothing."""
+        with self._lock:
+            if self.state == 'empty':
+                return True
+            if self.state == 'failed':
+                return False
+            self.state = 'draining'
+        acquired = self._action.acquire(timeout=DRAIN_TIMEOUT_S if wait else 0)
+        if not acquired:
+            # Ask the guest to stop at the next epoch check, then wait again.
+            try:
+                if self._guest is not None:
+                    self._guest.store.set_epoch_deadline(1)
+            except Exception:
+                pass
+            acquired = self._action.acquire(timeout=DRAIN_TIMEOUT_S * 2)
+        if not acquired:
+            with self._lock:
+                self.state = 'failed'
+                self.counters['teardown_failed'] += 1
+            return False
+        try:
+            with self._lock:
+                ok = self._dispose_guest()
+                self.state = 'empty' if ok else 'failed'
+                if ok:
+                    self.owner = self.session = self.app_id = self.environment = None
+                    self.source = None
+                    self.policy = None
+                    self.revision = 0
+                    self.digest = ''
+                    self.profile_key = ''
+                return ok
+        finally:
+            self._action.release()
+
+    # -- lifecycle
+    def open(self, owner, session, app_id, environment, revision, digest, profile, source, manifest):
+        """Open (or idempotently re-use) the active lease for this workspace session."""
+        validate_source(source)
+        _manifest_actions(manifest)
+        policy = profile['policy']
+        with self._lock:
+            if self.state == 'failed':
+                self.counters['rejected_busy'] += 1
+                raise RunnerBlocked()
+            if self.state == 'active':
+                same = (self.owner == owner and self.session == session and self.app_id == app_id
+                        and self.revision == revision and self.digest == digest
+                        and self.profile_key == profile_key(profile))
+                if same:
+                    self.last_activity = time.monotonic()
+                    return self._lease()
+                if self.session != session:
+                    self.counters['rejected_busy'] += 1
+                    raise RunnerBusy()
+                # Same workspace session switching app or activating a new revision.
+        if not self._drain_and_close(wait=True):
+            raise RunnerBlocked()
+        with self._lock:
+            if self.state != 'empty':
+                self.counters['rejected_busy'] += 1
+                raise RunnerBusy()
+            self.state = 'opening'
+        try:
+            guest = self._new_guest(source, policy)
+        except RunnerError:
+            with self._lock:
+                self.state = 'empty'
+            raise
+        except Exception:
+            with self._lock:
+                self.state = 'empty'
+            raise RunnerError('Guest failed to start', 500) from None
+        with self._lock:
+            self._guest = guest
+            self.owner = owner
+            self.session = session
+            self.app_id = app_id
+            self.environment = environment
+            self.revision = revision
+            self.digest = digest
+            self.profile_key = profile_key(profile)
+            self.source = source
+            self._manifest = manifest
+            self.policy = policy
+            self.lease += 1
+            self.state = 'active'
+            self.last_activity = time.monotonic()
+            self.counters['opens'] += 1
+            return self._lease()
+
+    def _lease(self):
+        return {'generation': self.lease, 'revision': self.revision, 'app': self.app_id}
+
+    def touch(self, session, generation):
+        with self._lock:
+            if self.state != 'active':
+                raise RunnerError('The app runtime is not open. Reopen the app.', 409)
+            if self.session != session or self.lease != generation:
+                raise RunnerError('The app runtime lease changed. Reopen the app.', 409)
+            self.last_activity = time.monotonic()
+            return {'generation': self.lease}
+
+    def close(self, session, generation):
+        with self._lock:
+            if self.state == 'empty':
+                return {'closed': True}
+            if self.state == 'failed':
+                raise RunnerBlocked()
+            if self.session != session:
+                raise RunnerBusy()
+            if self.lease != generation:
+                # A newer lease replaced the one this caller knew; nothing to close.
+                return {'closed': True}
+        if not self._drain_and_close(wait=True):
+            raise RunnerBlocked()
+        with self._lock:
+            self.counters['closes'] += 1
+        return {'closed': True}
+
+    def expire_idle(self):
+        timeout = float(os.environ.get('BUILDER_SANDBOX_IDLE_SECONDS', '60') or '60')
+        with self._lock:
+            if self.state != 'active' or time.monotonic() - self.last_activity < timeout:
+                return False
+            if not self._action.acquire(False):
+                return False  # an action is in flight; its deadline bounds it
+        try:
+            with self._lock:
+                if self.state != 'active' or time.monotonic() - self.last_activity < timeout:
+                    return False
+                ok = self._dispose_guest()
+                self.state = 'empty' if ok else 'failed'
+                if ok:
+                    self.owner = self.session = self.app_id = self.environment = None
+                    self.source = None
+                    self.revision = 0
+                    self.digest = ''
+                    self.profile_key = ''
+                    self.counters['idle_expired'] += 1
+                return ok
+        finally:
+            self._action.release()
+
+    # -- invocation
+    def invoke(self, session, app_id, revision, generation, digest, profile, action, payload, records):
+        validate_source(self.source or '')
+        with self._lock:
+            if self.state != 'active':
+                self.counters['rejected_stale'] += 1
+                raise RunnerError('The app runtime is not open. Reopen the app.', 409)
+            if (self.session != session or self.app_id != app_id or self.lease != generation
+                    or self.revision != revision or self.digest != digest
+                    or self.profile_key != profile_key(profile)):
+                self.counters['rejected_stale'] += 1
+                raise RunnerError('The active app runtime changed. Reopen the app.', 409)
+            if self._action.locked():
+                self.counters['rejected_busy'] += 1
+                raise RunnerBusy()
+        # Admission happens before any executor work; no waiting queue.
+        if not self._action.acquire(False):
+            self.counters['rejected_busy'] += 1
+            raise RunnerBusy()
+        try:
+            with self._lock:
+                if self.state != 'active' or self._guest is None:
+                    raise RunnerError('The app runtime was released. Reopen the app.', 409)
+                guest = self._guest
+                source = self.source
+                manifest = self._manifest
+            snapshot = validate_dispatch(source, manifest, action, payload, records)
+            try:
+                data = guest.call(action, payload, snapshot)
+            except RunnerError:
+                # Discard the trapped guest, then reopen the same lease cleanly (still <= 1).
+                with self._lock:
+                    ok = self._dispose_guest()
+                    if not ok:
+                        self.state = 'failed'
+                        raise RunnerBlocked() from None
+                    try:
+                        self._guest = self._new_guest(source, self.policy)
+                        self.counters['trap_reopens'] += 1
+                    except Exception:
+                        self.state = 'empty'
+                        raise RunnerError('The guest stopped and could not be reopened.', 500) from None
+                raise
+            self.last_activity = time.monotonic()
+            return self._interpret(data)
+        finally:
+            self._action.release()
+
+    def _interpret(self, data):
         if isinstance(data, dict) and 'error' in data:
-            raise RunnerError('Candidate action failed: ' + str(data['error'])[:160], 422)
-        _valid_result(data.get('result') if isinstance(data, dict) else None)
-        _valid_ops(data.get('ops', []) if isinstance(data, dict) else [])
-    return {'ok': True, 'actions': checked, 'interpreter': INTERPRETER['sha256']}
+            raise RunnerError('Action failed in guest: ' + str(data['error'])[:160], 500)
+        result = _valid_result(data.get('result') if isinstance(data, dict) else None)
+        ops = _valid_ops(data.get('ops', []) if isinstance(data, dict) else [])
+        return {'status': result['status'], 'body': result['body'], 'ops': ops}
+
+    # -- candidate probes / restores: also go through the slot
+    def probe(self, source, manifest, profile, session=None, synthetic=None):
+        """Release the active Store (same session), open the candidate, probe every action, dispose."""
+        validate_source(source)
+        actions = _manifest_actions(manifest)
+        policy = profile['policy']
+        with self._lock:
+            if self.state == 'failed':
+                raise RunnerBlocked()
+            if self.state == 'active' and session is not None and self.session != session:
+                self.counters['rejected_busy'] += 1
+                raise RunnerBusy()
+        if not self._drain_and_close(wait=True):
+            raise RunnerBlocked()
+        with self._lock:
+            self.state = 'opening'
+            self.counters['probes'] += 1
+        rows = synthetic if synthetic is not None else [
+            {'id': '00000000-0000-4000-8000-000000000001', 'version': 1,
+             'values': {'text': 'probe', 'done': 'no'}}]
+        results = []
+        error = None
+        try:
+            guest = self._new_guest(source, policy)
+            self._guest = guest
+            for action in actions:
+                data = guest.call(action, {}, rows)
+                item = self._interpret(data)
+                if item['ops'] and not 200 <= item['status'] < 300:
+                    raise RunnerError('Candidate queued writes on a non-2xx result', 422)
+                results.append({'action': action, 'status': item['status'], 'ops': len(item['ops'])})
+            if not any(200 <= r['status'] < 300 for r in results):
+                raise RunnerError('Candidate has no action that succeeds with empty input', 422)
+        except RunnerError as exc:
+            error = exc
+        except Exception:
+            error = RunnerError('Candidate probe failed', 500)
+        finally:
+            with self._lock:
+                ok = self._dispose_guest()
+                self.state = 'empty' if ok else 'failed'
+        if error is not None:
+            raise error
+        if not ok:
+            raise RunnerBlocked()
+        return {'ok': True, 'actions': results, 'interpreter': INTERPRETER['sha256'],
+                'profile': profile_key(profile)}
 
 
-async def probe_candidate(source, manifest, actions=None):
-    declared = _manifest_actions(manifest)
-    return await asyncio.to_thread(probe_sync, source, manifest, list(actions or declared[:1]))
+SLOT = RuntimeSlot()
+
+
+async def invoke_active(session, app_id, revision, generation, digest, profile, source, manifest, action, payload, records):
+    """Kept for callers: run one action through the single slot (blocking work in a thread)."""
+
+    def run():
+        return SLOT.invoke(session, app_id, revision, generation, digest, profile, action, payload, records)
+
+    return await asyncio.to_thread(run)
+
+
+async def probe_candidate(source, manifest, profile=None, session=None):
+    profile = profile or runtime_profile()
+    return await asyncio.to_thread(SLOT.probe, source, manifest, profile, session)

@@ -76,6 +76,18 @@ Draft access is scoped to the originating browser session: the backend issues a 
 
 Decision: new **Build my app** projects are `execution: "app-sandbox"`; legacy projects and starters keep the three-file browser runtime. The trusted host process is shared; this is an application-level runtime boundary, not OS isolation.
 
+## V6 Single App Sandbox Slot
+
+| Piece | Role | Location |
+| --- | --- | --- |
+| Single runtime slot | Global `empty → opening → active → draining → empty`; lease-bound Store; explicit dispose/recover; counters via admin-only `/diagnostics/runtime` | `app/backend/services/builder_runner.py` |
+| Lifecycle API | Owner/session/lease-bound `runtime/open|renew|close`; idle expiry via ticker thread; `503 busy` for another session | `app/backend/routers/builder.py` |
+| Commit safety | 2xx-only commit; CAS on project row as first write; record-set generation; capacity check; recovery delete/row | `app/backend/routers/builder.py` |
+| Rollout & profiles | Server-only `BUILDER_SANDBOX_ROLLOUT` (off for prod and `WEB_CONCURRENCY>1`); per-revision stored profile + historical `V5_PROFILE`; environment binding enforced | `builder_runner.py`, `builder_versions.py`, `routers/builder.py` |
+| Frontend lease | Workspace session id; open/renew/close; `callAction(..., revision, generation)`; UI readiness required for sandbox startup | `app/frontend/src/pages/{Workspace,builderApi,OfflineFrame}.tsx/ts` |
+| Homepage | Order Résumé → Calculator → Snake; center-nearest inner-card emphasis; prompt shortcut order | `BuilderHome.tsx`, `builder.css`, `scripts/home-check.mjs` |
+| Tests | V6 lifecycle + B01–B10 contract, V5 contract, legacy suite, homepage Chromium check, CI updated | `test_builder_v6.py`, `test_builder_v5.py`, `test_builder_http.py`, `.github/workflows/builder.yml` |
+
 ## File Tree Plan
 
 - `app/backend/schemas/resume.py`, `services/resume_{common,ai,pdf,payment}.py`, `routers/resume.py`, `routers/resume_webhook.py`

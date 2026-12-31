@@ -8,13 +8,13 @@ import { errorDetail } from '@/lib/resume/api';
 import './builder.css';
 
 const demos = [
-  ['calculator','Calculator','Utility','Use the keypad or keyboard to calculate and revisit your recent results.','Build a calculation journal for saving expressions, results and notes, with search.'],
   ['resume','Draftline Résumé Builder','Productivity','Try fictional notes, choose a layout and edit a résumé right on the page.','Build a résumé organizer with job titles, dates and achievement bullets. Let me mark entries as ready.'],
+  ['calculator','Calculator','Utility','Use the keypad or keyboard to calculate and revisit your recent results.','Build a calculation journal for saving expressions, results and notes, with search.'],
   ['snake','Snake','Game','Steer with the arrow keys or touch controls. Eat the fruit and beat your best score.','制作一款可玩的贪吃蛇小游戏，深蓝背景、绿色蛇身、金色星星食物，支持键盘和触屏，吃到 20 颗星星获胜。'],
 ];
 const suggestions = [
-  [Calculator,'Calculator','Build a calculator with a keypad, keyboard input, decimals, the four basic operations, and a clear divide-by-zero error. Save calculation history and show it again after reload.'],
   [FileText,'Résumé Builder','Build a one-page résumé editor with sections for contact details, experience, projects, education, and skills. Show a live preview as I type and save an editable draft I can reopen.'],
+  [Calculator,'Calculator','Build a calculator with a keypad, keyboard input, decimals, the four basic operations, and a clear divide-by-zero error. Save calculation history and show it again after reload.'],
   [Gamepad2,'Snake','Build a playable Snake game with keyboard and touch controls, food, scoring, collisions, restart, and a highest score that survives reload.'],
 ] as const;
 
@@ -46,19 +46,41 @@ function Gallery(){
   useEffect(()=>{
     const el=wrap.current!, row=rail.current!;
     const media=matchMedia('(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)');
-    let frame=0;
+    let frame=0,tx=0;
     function draw(){
       frame=0;
       if(active!==null)return;
-      const distance=Math.max(240,innerHeight*.4);
-      const top=el.getBoundingClientRect().top;
-      const t=top>0?Math.min(1,top/Math.min(420,innerHeight*.52)):Math.min(2,-top/distance);
-      el.style.paddingBottom=media.matches?`${2*distance}px`:'';
-      const width=(row.children[0] as HTMLElement).offsetWidth+28;
-      row.style.transform=media.matches?`translateX(${(1-t)*width}px)`:'';
-      Array.from(row.children).forEach((item,i)=>{
-        const offset=Math.max(-1,Math.min(1,i-t));
-        (item as HTMLElement).style.transform=media.matches?`translateY(${Math.abs(offset)*22}px) scale(${1-.09*Math.abs(offset)}) rotate(${offset*4}deg)`:'';
+      const slots=Array.from(row.children) as HTMLElement[];
+      const on=media.matches&&slots.length>0;
+      const stage=el.querySelector('.stage') as HTMLElement|null;
+      if(!stage)return;
+      el.style.paddingBottom=on?`${Math.max(innerHeight*.9,480)}px`:'';
+      Array.from(row.querySelectorAll<HTMLElement>('.card')).forEach(card=>{
+        card.style.transform='';card.style.zIndex='';
+      });
+      if(!on){row.style.transform='';tx=0;return}
+      // Unscaled shell centers, with the current translation removed.
+      const centers=slots.map(slot=>{const r=slot.getBoundingClientRect();return r.left+r.width/2-tx});
+      const box=stage.getBoundingClientRect();
+      const stageCenter=box.left+box.width/2;
+      // Only the actually scrollable range can advance the rail, so both endpoints align.
+      const scrollable=document.documentElement.scrollHeight-innerHeight;
+      const travel=Math.max(1,Math.min(el.offsetHeight-stage.offsetHeight,scrollable-el.offsetTop));
+      // Hold at the first card until the gallery reaches its sticky position.
+      const progress=Math.max(0,Math.min(1,(scrollY-el.offsetTop)/travel));
+      const first=centers[0],last=centers[centers.length-1];
+      const target=first+progress*(last-first);
+      const nextTx=stageCenter-target;
+      row.style.transform=`translateX(${nextTx}px)`;
+      tx=nextTx;
+      let nearest=0,best=Infinity;
+      centers.forEach((center,i)=>{
+        const distance=Math.abs(center+nextTx-stageCenter);
+        if(distance<best-0.01){best=distance;nearest=i}
+      });
+      slots.forEach((slot,i)=>{
+        const card=slot.querySelector<HTMLElement>('.card');
+        if(card){card.style.transform=i===nearest?'scale(1.12)':'scale(1)';card.style.zIndex=i===nearest?'1':'0'}
       });
     }
     const update=()=>{if(!frame)frame=requestAnimationFrame(draw)};
@@ -66,14 +88,14 @@ function Gallery(){
     return ()=>{cancelAnimationFrame(frame);window.removeEventListener('scroll',update);window.removeEventListener('resize',update);media.removeEventListener('change',update)};
   },[active]);
   function close(){
-    const opener=rail.current?.children[active!] as HTMLElement;
+    const opener=rail.current?.children[active!]?.querySelector<HTMLElement>('.card');
     setActive(null);requestAnimationFrame(()=>{opener?.focus({preventScroll:true});window.scrollTo({top:position.current,behavior:'instant'})});
   }
-  return <section className="gallery" ref={wrap}><div className="stage"><h2>Prebuilt apps</h2><div className="rail" ref={rail}>{demos.map(([slug,title],i)=><button key={slug} onClick={()=>{position.current=scrollY;setActive(i)}} onFocus={e=>{
-    if(e.currentTarget.matches(':focus-visible')&&getComputedStyle(wrap.current!).paddingBottom!=='0px'&&active===null){
-      const box=e.currentTarget.getBoundingClientRect();if(box.right>innerWidth||box.left<0)window.scrollTo(0,wrap.current!.getBoundingClientRect().top+scrollY+i*Math.max(240,innerHeight*.4));
+  return <section className="gallery" ref={wrap}><div className="stage"><h2>Prebuilt apps</h2><div className="rail" ref={rail}>{demos.map(([slug,title],i)=><div className="slot" key={slug} data-slug={slug}><button className="card" onClick={()=>{position.current=scrollY;setActive(i)}} onFocus={e=>{
+    if(e.currentTarget.matches(':focus-visible')&&active===null&&matchMedia('(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)').matches){
+      window.scrollTo(0,(wrap.current?.offsetTop||0)+Math.max(0,(wrap.current?.offsetHeight||0)-innerHeight)*.5);
     }
-  }}><img src={`/assets/${slug}.webp`} alt=""/><span>{title}<b>Preview <ArrowUpRight size={17}/></b></span></button>)}</div></div>
+  }}><img src={`/assets/${slug}.webp`} alt=""/><span>{title}<b>Preview <ArrowUpRight size={17}/></b></span></button></div>)}</div></div>
     {active!==null&&<Showcase index={active} close={close}/>}
   </section>;
 }

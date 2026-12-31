@@ -22,25 +22,36 @@ def _normalized_manifest(version):
     return json.dumps(check_manifest(version['files']['manifest.json']), separators=(',', ':'), sort_keys=True)
 
 
+def profile_for(version):
+    """Each revision carries its immutable runtime profile; V5 revisions use the pinned historical one."""
+    from services.builder_runner import V5_PROFILE
+
+    profile = version.get('profile')
+    return profile if isinstance(profile, dict) else V5_PROFILE
+
+
 def artifact(version):
     files = version.get('files')
     if is_sandbox(files):
-        from services.builder_runner import INTERPRETER, POLICY
-
+        profile = profile_for(version)
+        interpreter = profile['interpreter']
         framework = version.get('framework', 'vanilla')
-        return {
+        out = {
             **files,
             'framework': framework,
             'app.js': files['app.js'] + (MOUNT if framework == 'react' else ''),
             'manifest.json': _normalized_manifest(version),
             'interpreter': {
-                'name': INTERPRETER['name'],
-                'version': INTERPRETER['version'],
-                'sha256': INTERPRETER['sha256'],
-                'abi': INTERPRETER['abi'],
+                'name': interpreter['name'],
+                'version': interpreter['version'],
+                'sha256': interpreter['sha256'],
+                'abi': interpreter['abi'],
             },
-            'policy': POLICY,
+            'policy': profile['policy'],
         }
+        if 'mount' in profile:
+            out['mount'] = profile['mount']
+        return out
     if not files or set(files) != FILES:
         return None
     framework = version.get('framework', 'vanilla')
@@ -60,6 +71,15 @@ def metadata(p, revision, version):
         raise HTTPException(409, 'Revision integrity check failed.')
     return dict(revision=revision, title=version['title'], framework=version.get('framework', 'vanilla'),
                 key=f"{p['id']}:{revision}:{checksum}")
+
+
+def executable(version):
+    """A sandbox revision runs only under the current runtime profile."""
+    from services.builder_runner import runtime_profile
+
+    if not is_sandbox(version.get('files')):
+        return True
+    return profile_for(version) == runtime_profile()
 
 
 def selected(p, key):

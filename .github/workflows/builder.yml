@@ -28,4 +28,5 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec tsc -p tsconfig.app.json --noEmit && pnpm run lint && pnpm run build
       - run: node scripts/runner-check.mjs && node scripts/code-pane-check.mjs && node scripts/react-proof.mjs
-      - run: cd ../backend && python test_builder_http.py && python test_builder_v5.py
+      - run: tmp=$(mktemp -d) && node scripts/home-check.mjs "$tmp"
+      - run: cd ../backend && python test_builder_http.py && python test_builder_v5.py && python test_builder_v6.py

@@ -65,6 +65,7 @@ AI résumé builder (Draftline): notes -> optional layout -> follow-up questions
 
 | 38 | V4-01–05 regression fixes, deterministic browser/HTTP tests, V4-06 Runner prerequisite audit and acceptance report | Alex | done | All five local fixes pass full V3/V2 suite; V4-06 Blocked (no authorized external Runner/KVM); see app/docs/builder-v4-acceptance.md |
 | 39 | V5 co-deployed app sandbox: Wasmtime 49.0.0, hosted probe, QuickJS-to-Wasm Runner, sandbox bundle/actions/activation/fencing, frontend bridge, tests | Alex | done | Hosted Preview probe 4/4 Pass; V5 local contract + Chromium Preview suite and legacy V3/V4 suite pass; hosted end-to-end sandbox Not verified (non-disposable DB/live model); see app/docs/builder-v5-acceptance.md |
+| 40 | V6 single App sandbox slot, V6-B01–B10 hardening, homepage carousel + prompt shortcuts, README + acceptance report | Alex | done | Local V6/V5/V2–V4 suites, homepage Chromium check, tsc/lint/build pass; peak_active_stores=1 local; hosted global limit/topology Not verified/Blocked; no publish; see app/docs/builder-v6-acceptance.md |
 
 ## Progress Log
 

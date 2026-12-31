@@ -31,9 +31,34 @@ export interface Project {
   artifact?:Record<string,string>;
   records:unknown[];
 }
-export async function callAction<T=unknown>(id:string,action:string,input:Record<string,unknown>):Promise<{status:number;body:T}>{
+const SESSION_KEY='draftline-runtime-session';
+export function workspaceSession():string{
+  let value=sessionStorage.getItem(SESSION_KEY);
+  if(!value||!/^[A-Za-z0-9_-]{8,64}$/.test(value)){
+    value='ws-'+crypto.randomUUID().replace(/-/g,'');
+    sessionStorage.setItem(SESSION_KEY,value);
+  }
+  return value;
+}
+export interface Lease{generation:number;revision:number}
+async function runtimeCall<T>(path:string,data:Record<string,unknown>):Promise<T>{
+  const response=await client.apiCall.invoke({url:`/api/v1/builder${path}`,method:'POST',data,options:{timeout:15000}});
+  return response.data as T;
+}
+export function openRuntime(id:string,revision:number):Promise<Lease>{
+  return runtimeCall<Lease>(`/${id}/runtime/open`,{session:workspaceSession(),revision});
+}
+export function renewRuntime(id:string,generation:number):Promise<{generation:number}>{
+  return runtimeCall(`/${id}/runtime/renew`,{session:workspaceSession(),generation});
+}
+export function closeRuntime(id:string,generation:number):void{
+  const url=`/api/v1/builder/${id}/runtime/close`;
+  const body=JSON.stringify({session:workspaceSession(),generation});
+  void fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true}).catch(()=>undefined);
+}
+export async function callAction<T=unknown>(id:string,action:string,input:Record<string,unknown>,revision:number,generation:number):Promise<{status:number;body:T}>{
   try {
-    const response=await client.apiCall.invoke({url:`/api/v1/builder/${id}/actions`,method:'POST',data:{action,input},options:{timeout:30000}});
+    const response=await client.apiCall.invoke({url:`/api/v1/builder/${id}/actions`,method:'POST',data:{action,input,revision,generation,session:workspaceSession()},options:{timeout:30000}});
     return response.data as {status:number;body:T};
   } catch (error) {
     const e=error as {data?:{detail?:unknown};response?:{data?:{detail?:unknown};status?:number};message?:string;status?:number};

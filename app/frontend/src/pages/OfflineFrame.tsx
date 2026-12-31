@@ -43,7 +43,11 @@ export function checkStartup(candidate:Pick<Project,'files'|'records'|'artifact'
       try{frame.contentWindow!.postMessage({files:previewFiles(candidate.artifact??candidate.files),records:sandbox?[]:candidate.records,sandbox},'*',[port2])}
       catch{finish(false)}
     };
-    port1.onmessage=({data})=>finish(data?.type==='ready'&&(candidate.artifact?.framework!=='react'||data.mounted===true));
+    port1.onmessage=({data})=>{
+      if(data?.type==='call'){port1.postMessage({error:'The candidate preview cannot run backend actions.'});return}
+      if(data?.type==='ready'){finish(candidate.artifact?.framework!=='react'||data.mounted===true);return}
+      if(data?.type==='error')finish(false);
+    };
     frame.onerror=()=>finish(false);
     frame.srcdoc=frameSource();
     document.body.appendChild(frame);
@@ -62,7 +66,7 @@ export const diagnostics:Record<string,string>={
   runtime:'Preview stopped. Report the last action to repair it.',unavailable:'Could not confirm the save. Reload before retrying.',cancelled:'Deletion cancelled.'
 };
 export type Trace={action:string;diagnostic:string};
-export default function OfflineFrame({project,onReady,onTrace}:{project:Project;onReady:()=>void;onTrace?:(trace:Trace)=>void}) {
+export default function OfflineFrame({project,onReady,onTrace,lease}:{project:Project;onReady:()=>void;onTrace?:(trace:Trace)=>void;lease?:number}) {
   const sandbox=project.execution==='app-sandbox'||!!project.files?.['server.js'];
   const [source]=useState(frameSource);
   const [error,setError]=useState('');
@@ -96,7 +100,8 @@ export default function OfflineFrame({project,onReady,onTrace}:{project:Project;
         if(!sandbox||!/^[a-z][a-z0-9_]{0,47}$/.test(name)||JSON.stringify(input).length>24000){port1.postMessage({error:'Invalid action request'});return}
         action='Call '+name;
         try{
-          const result=await callAction(project.id,name,input);
+          if(!lease){port1.postMessage({error:'The app runtime is not open. Reopen the workspace.'});return}
+          const result=await callAction(project.id,name,input,project.revision,lease);
           port1.postMessage({result});
           report(result.status>=400?'validation':'saved');
         }catch(e){report('unavailable');port1.postMessage({error:e instanceof Error?e.message:'Action unavailable'})}

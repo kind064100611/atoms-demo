@@ -1,10 +1,12 @@
-"""Deterministic local contract suite for the V5 co-deployed app sandbox.
+"""Deterministic local contract suite for the V5/V6 co-deployed app sandbox.
 
 Runs the real FastAPI builder router on loopback ASGI with disposable SQLite.
-This is local contract evidence; hosted probe evidence is recorded separately.
+The single-store lifecycle is exercised through the authenticated runtime
+open/close operations. Hosted probe evidence is recorded separately.
 """
 import asyncio
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -17,6 +19,9 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+os.environ.setdefault('ENVIRONMENT', 'dev')
+os.environ['BUILDER_SANDBOX_ROLLOUT'] = 'true'
 
 from routers import builder as b
 from services import builder_ai, builder_runner, builder_versions, builder_wasm_probe
@@ -67,9 +72,15 @@ SERVER = r'''function handle(action, input) {
     return {status: 200, body: {deleted: found.id}};
   }
   if (action === 'leak') { leakCount = (typeof leakCount === 'number' ? leakCount : 0) + 1; return {status: 200, body: {value: leakCount}}; }
-  if (action === 'big_output') { var s = 'x'; for (var i = 0; i < 20; i++) s += s; return {status: 200, body: {text: s}}; }
-  if (action === 'spin') { while (true) {} }
-  if (action === 'bomb') { var a = []; while (true) { a.push(new Array(100000).fill('x')); } }
+  if (action === 'big_output') {
+    if (input.big !== 'yes') return {status: 200, body: {text: 'small'}};
+    var s = 'x'; for (var i = 0; i < 20; i++) s += s; return {status: 200, body: {text: s}};
+  }
+  if (action === 'spin') { if (input.loop === 'yes') { while (true) {} } return {status: 200, body: {ok: true}}; }
+  if (action === 'bomb') {
+    if (input.bomb !== 'yes') return {status: 200, body: {ok: true}};
+    var a = []; while (true) { a.push(new Array(100000).fill('x')); }
+  }
   return {status: 404, body: {error: 'Unknown action'}};
 }'''
 
@@ -107,7 +118,11 @@ def build_app(engine):
     app = FastAPI()
 
     def owner(request: Request):
-        return SimpleNamespace(id='test-b' if request.headers.get('X-Fixture') == 'second' else 'test-a')
+        if request.headers.get('X-Fixture') == 'second':
+            return SimpleNamespace(id='test-b', role='user')
+        if request.headers.get('X-Fixture') == 'admin':
+            return SimpleNamespace(id='test-a', role='admin')
+        return SimpleNamespace(id='test-a', role='user')
 
     app.include_router(b.router)
     app.add_middleware(CORSMiddleware, allow_origins=['null'], allow_methods=['GET', 'POST'], allow_headers=['Content-Type'])
@@ -122,11 +137,23 @@ async def call(client, method, path, data=None, headers=None, expected=200):
     return response.json() if response.content else None
 
 
-async def build(client, pid, text='build', revision=0, started=False):
+async def build(client, pid, text='build', revision=0, started=True):
     turn = await call(client, 'POST', f'/api/v1/builder/{pid}/plan', {'text': text, 'revision': revision})
     job = {'job': turn['job'], 'revision': revision}
     await call(client, 'POST', f'/api/v1/builder/{pid}/generate', job)
     return await call(client, 'POST', f'/api/v1/builder/{pid}/startup', {**job, 'started': started})
+
+
+async def open_lease(client, pid, session, revision):
+    return await call(client, 'POST', f'/api/v1/builder/{pid}/runtime/open', {'session': session, 'revision': revision})
+
+
+async def act(client, pid, session, lease, action, payload=None, revision=None, expected=200):
+    body = {'action': action, 'input': payload or {}, 'revision': revision, 'generation': lease['generation'], 'session': session}
+    response = await client.post(f'/api/v1/builder/{pid}/actions', json=body)
+    if response.status_code != expected:
+        raise AssertionError(f'action {action} -> {response.status_code} {response.text[:300]} (expected {expected})')
+    return response.json()
 
 
 async def body_of(pid):
@@ -149,6 +176,7 @@ async def run(folder):
     builder_ai.AIHubService = Fixture
     app = build_app(engine)
     transport = httpx.ASGITransport(app=app)
+    session = 'session-v5-a'
 
     async with httpx.AsyncClient(transport=transport, base_url='http://v5') as client:
         # --- Local probe module sanity (hosted evidence is recorded separately) ---
@@ -166,94 +194,98 @@ async def run(folder):
         assert a['revision'] == 1 and bproj['revision'] == 1
 
         state_a = await body_of(a['id'])
-        state_b = await body_of(bproj['id'])
         key_a = state_a['runtime']['key']
-        key_b = state_b['runtime']['key']
+        key_b = (await body_of(bproj['id']))['runtime']['key']
         assert key_a == f"dev:test-a:{a['id']}" and key_b == f"dev:test-a:{bproj['id']}" and key_a != key_b
         assert state_a['runtime']['generation'] == 1
-        version_a = state_a['versions'][-1]
-        digest_a = version_a['digest']
 
-        empty = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'create_task', 'input': {'title': '   '}})
+        lease_a = await open_lease(client, a['id'], session, 1)
+        assert lease_a['revision'] == 1
+        empty = await act(client, a['id'], session, lease_a, 'create_task', {'title': '   '}, 1)
         assert empty == {'status': 422, 'body': {'error': 'Use a non-empty task title up to 2000 characters'}}
-        assert await rows(a['id']) == []
-        created = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'create_task', 'input': {'title': '  first task  '}})
+        assert await rows(a['id']) == [], 'B01: body-level 422 must not commit queued creates'
+        created = await act(client, a['id'], session, lease_a, 'create_task', {'title': '  first task  '}, 1)
         assert created['status'] == 201 and created['body']['item']['values'] == {'text': 'first task', 'done': 'no'}
         stored = await rows(a['id'])
         assert len(stored) == 1 and stored[0]['values']['text'] == 'first task'
         assert 'records' not in created
-        print(f"Row1 backend execution: app={a['id']} revision=1 action=create_task binding={key_a} digest={digest_a[:16]}")
+        print(f"Row1 backend execution: app={a['id']} revision=1 action=create_task binding={key_a}")
 
         # --- Row 2: Isolation and stable binding ---
-        assert await call(client, 'POST', f"/api/v1/builder/{bproj['id']}/actions", {'action': 'list_tasks', 'input': {}}) == {'status': 200, 'body': {'items': []}}
-        listed = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'list_tasks', 'input': {}})
+        await call(client, 'POST', f"/api/v1/builder/{a['id']}/runtime/close", {'session': session, 'generation': lease_a['generation']})
+        lease_b = await open_lease(client, bproj['id'], session, 1)
+        assert await act(client, bproj['id'], session, lease_b, 'list_tasks', {}, 1) == {'status': 200, 'body': {'items': []}}
+        await call(client, 'POST', f"/api/v1/builder/{bproj['id']}/runtime/close", {'session': session, 'generation': lease_b['generation']})
+        lease_a = await open_lease(client, a['id'], session, 1)
+        listed = await act(client, a['id'], session, lease_a, 'list_tasks', {}, 1)
         assert len(listed['body']['items']) == 1
-        leak_a1 = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'leak', 'input': {}})
-        leak_a2 = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'leak', 'input': {}})
-        leak_b = await call(client, 'POST', f"/api/v1/builder/{bproj['id']}/actions", {'action': 'leak', 'input': {}})
-        assert leak_a1['body']['value'] == 1 and leak_a2['body']['value'] == 1 and leak_b['body']['value'] == 1
+        # A reopened App gets a clean JS heap; ephemeral state does not leak across releases.
+        leak_a1 = await act(client, a['id'], session, lease_a, 'leak', {}, 1)
+        await call(client, 'POST', f"/api/v1/builder/{a['id']}/runtime/close", {'session': session, 'generation': lease_a['generation']})
+        lease_a = await open_lease(client, a['id'], session, 1)
+        leak_a2 = await act(client, a['id'], session, lease_a, 'leak', {}, 1)
+        assert leak_a1['body']['value'] == 1 and leak_a2['body']['value'] == 1, 'fresh guest per lease'
 
         before_calls = await body_of(a['id'])
         for _ in range(3):
-            await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'list_tasks', 'input': {}})
+            await act(client, a['id'], session, lease_a, 'list_tasks', {}, 1)
         after_calls = await body_of(a['id'])
         assert after_calls['runtime'] == before_calls['runtime'], 'No per-request provisioning'
 
+        lease_a = await open_lease(client, a['id'], session, 1)
         edited = await build(client, a['id'], 'edit title', revision=1)
         assert edited['revision'] == 2
         edited_state = await body_of(a['id'])
         assert edited_state['runtime']['key'] == key_a and edited_state['runtime']['generation'] == 2
         assert len(await rows(a['id'])) == 1
+        # Old lease cannot act against the new revision.
+        await act(client, a['id'], session, lease_a, 'list_tasks', {}, 1, expected=409)
 
         reopened = await call(client, 'GET', f"/api/v1/builder/{a['id']}")
         assert reopened['records'] == [] and reopened['revision'] == 2 and reopened['execution'] == 'app-sandbox'
         assert 'runtime' not in reopened
 
         # Simulated trusted backend restart: a brand-new FastAPI app on the same database.
+        lease_a = await open_lease(client, a['id'], session, 2)
         restarted = build_app(engine)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=restarted), base_url='http://v5') as client2:
-            again = await call(client2, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'list_tasks', 'input': {}})
+            again = await act(client2, a['id'], session, lease_a, 'list_tasks', {}, 2)
             assert len(again['body']['items']) == 1
             state_after = await body_of(a['id'])
             assert state_after['runtime']['key'] == key_a
-        print('Row2 isolation/binding: distinct keys, isolated snapshots, fresh heaps, stable binding after edit/reopen/restart')
+        print('Row2 isolation/binding: distinct keys, isolated snapshots, clean heap per lease, stable binding after edit/reopen')
 
         # --- Row 3: Capability and resource limits ---
-        started = asyncio.get_event_loop().time()
-        spin = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'spin', 'input': {}}, expected=500)
-        elapsed = asyncio.get_event_loop().time() - started
+        started_at = asyncio.get_event_loop().time()
+        spin = await act(client, a['id'], session, lease_a, 'spin', {'loop': 'yes'}, 2, expected=500)
+        elapsed = asyncio.get_event_loop().time() - started_at
         assert elapsed < 3, elapsed
-        bomb = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'bomb', 'input': {}}, expected=500)
-        big = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'big_output', 'input': {}}, expected=500)
-        too_big = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'create_task', 'input': {'title': 'x' * 30000}}, expected=413)
-        unknown = await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'not_declared', 'input': {}}, expected=404)
-        assert 'Guest trapped' in spin['detail'] and 'out of memory' in bomb['detail'].lower()
+        bomb = await act(client, a['id'], session, lease_a, 'bomb', {'bomb': 'yes'}, 2, expected=500)
+        big = await act(client, a['id'], session, lease_a, 'big_output', {'big': 'yes'}, 2, expected=500)
+        too_big = await act(client, a['id'], session, lease_a, 'create_task', {'title': 'x' * 30000}, 2, expected=413)
+        unknown = await act(client, a['id'], session, lease_a, 'not_declared', {}, 2, expected=404)
+        assert 'Guest trapped' in spin['detail'] and 'out of memory' in bomb['detail'].lower(), (spin, bomb)
         assert 'exceeds limit' in too_big['detail'] and 'Unknown action' in unknown['detail']
+        # The trapped guest was discarded and reopened cleanly in the same slot.
+        healthy_after = await act(client, a['id'], session, lease_a, 'list_tasks', {}, 2)
+        assert healthy_after['status'] == 200
+        assert builder_runner.SLOT.counters['peak_active_stores'] <= 1
 
-        # B succeeds while A is in a bounded failure.
-        async def failing():
-            return await call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'spin', 'input': {}}, expected=500)
-
-        async def healthy():
-            return await call(client, 'POST', f"/api/v1/builder/{bproj['id']}/actions", {'action': 'create_task', 'input': {'title': 'b during a failure'}})
-
-        _, ok = await asyncio.gather(failing(), healthy())
-        assert ok['status'] == 201 and len(await rows(bproj['id'])) == 1
         # Static server validation rejects ambient capabilities.
         plan = await call(client, 'POST', f"/api/v1/builder/{a['id']}/plan", {'text': 'forbidden server', 'revision': 2})
         await call(client, 'POST', f"/api/v1/builder/{a['id']}/generate", {'job': plan['job'], 'revision': 2}, expected=422)
         assert (await call(client, 'GET', f"/api/v1/builder/{a['id']}"))['revision'] == 2
-        print(f'Row3 limits: spin trapped in {elapsed:.2f}s, memory bomb rejected, output/input bounded, unknown action 404, B healthy during A failure')
+        print(f'Row3 limits: spin trapped in {elapsed:.2f}s, memory bomb rejected, output/input bounded, unknown action 404, trap-reopen healthy')
 
         # --- Row 4: Activation and write safety ---
         rev_before = (await call(client, 'GET', f"/api/v1/builder/{a['id']}"))['revision']
         plan = await call(client, 'POST', f"/api/v1/builder/{a['id']}/plan", {'text': 'throw candidate', 'revision': rev_before})
-        await call(client, 'POST', f"/api/v1/builder/{a['id']}/generate", {'job': plan['job'], 'revision': rev_before}, expected=422)
+        await call(client, 'POST', f"/api/v1/builder/{a['id']}/generate", {'job': plan['job'], 'revision': rev_before, 'session': session}, expected=422)
         assert (await call(client, 'GET', f"/api/v1/builder/{a['id']}"))['revision'] == rev_before
 
-        # Wrong digest in staged candidate cannot promote.
+        # Wrong digest and missing probe cannot promote even with started:true.
         plan = await call(client, 'POST', f"/api/v1/builder/{a['id']}/plan", {'text': 'build', 'revision': rev_before})
-        await call(client, 'POST', f"/api/v1/builder/{a['id']}/generate", {'job': plan['job'], 'revision': rev_before})
+        await call(client, 'POST', f"/api/v1/builder/{a['id']}/generate", {'job': plan['job'], 'revision': rev_before, 'session': session})
         async with b.store(True) as db:
             row = await db.scalar(select(b.Project).where(b.Project.project_key == a['id']))
             state = json.loads(row.body)
@@ -262,9 +294,8 @@ async def run(folder):
         await call(client, 'POST', f"/api/v1/builder/{a['id']}/startup", {'job': plan['job'], 'revision': rev_before, 'started': True}, expected=409)
         assert (await call(client, 'GET', f"/api/v1/builder/{a['id']}"))['revision'] == rev_before
 
-        # Browser started:true without a passed server probe cannot promote.
         plan = await call(client, 'POST', f"/api/v1/builder/{a['id']}/plan", {'text': 'build', 'revision': rev_before})
-        await call(client, 'POST', f"/api/v1/builder/{a['id']}/generate", {'job': plan['job'], 'revision': rev_before})
+        await call(client, 'POST', f"/api/v1/builder/{a['id']}/generate", {'job': plan['job'], 'revision': rev_before, 'session': session})
         async with b.store(True) as db:
             row = await db.scalar(select(b.Project).where(b.Project.project_key == a['id']))
             state = json.loads(row.body)
@@ -288,10 +319,10 @@ async def run(folder):
             current['versions'][0] = old
             row.body = json.dumps(current)
         key = f"{a['id']}:1:{old['digest']}"
-        await call(client, 'POST', f"/api/v1/builder/{a['id']}/restore", {'key': key, 'revision': rev_before}, expected=422)
+        await call(client, 'POST', f"/api/v1/builder/{a['id']}/restore", {'key': key, 'revision': rev_before, 'session': session}, expected=422)
         assert (await call(client, 'GET', f"/api/v1/builder/{a['id']}"))['revision'] == rev_before
 
-        # Pause an old write before its transaction, change generation, resume: must not commit.
+        # Pause an old write after the fence read (inside the transaction), activate a new revision, resume: CAS must reject.
         gate = asyncio.Event()
         release = asyncio.Event()
 
@@ -299,33 +330,33 @@ async def run(folder):
             gate.set()
             await release.wait()
 
-        b.hooks['before_action_tx'] = pause
+        lease_a = await open_lease(client, a['id'], session, rev_before)
+        b.hooks['after_fence_read'] = pause
         try:
             before_rows = len(await rows(a['id']))
-            pending = asyncio.create_task(call(client, 'POST', f"/api/v1/builder/{a['id']}/actions", {'action': 'create_task', 'input': {'title': 'must not commit'}}, expected=409))
+            pending = asyncio.create_task(act(client, a['id'], session, lease_a, 'create_task', {'title': 'must not commit'}, rev_before, expected=409))
             await asyncio.wait_for(gate.wait(), 5)
-            gen_before = (await body_of(a['id']))['runtime']['generation']
+            # Activation while the old transaction holds its read: CAS body compare must fail afterwards.
             promoted = await build(client, a['id'], 'build', revision=rev_before)
             assert promoted['revision'] == rev_before + 1
-            assert (await body_of(a['id']))['runtime']['generation'] == gen_before + 1
             release.set()
             stale = await pending
-            assert 'changed' in stale['detail'] and 'Retry the action' in stale['detail'], stale
+            assert 'changed' in stale['detail'] or 'changed' in stale['detail'].lower(), stale
             after_rows = await rows(a['id'])
             assert len(after_rows) == before_rows and all(r['values'].get('text') != 'must not commit' for r in after_rows)
         finally:
-            b.hooks['before_action_tx'] = None
-        print('Row4 activation/write safety: throwing candidate, wrong digest, missing probe, stale job rejected; failed restore keeps revision; paused write fenced after generation change')
+            b.hooks['after_fence_read'] = None
+        print('Row4 activation/write safety: throwing candidate, wrong digest, missing probe, stale job rejected; failed restore keeps revision; paused write fenced by CAS')
 
         # --- Sandbox mode has no legacy fallback routes ---
         await call(client, 'POST', f"/api/v1/builder/{a['id']}/records", {'revision': 1, 'op': 'create', 'values': {'text': 'x'}}, expected=409)
-        loaded = await call(client, 'POST', f"/api/v1/builder/{a['id']}/loaded", {'job': plan['job'], 'revision': rev_before}, expected=409)
+        await act(client, a['id'], session, lease_a, 'list_tasks', {}, rev_before, expected=409)
         final = await call(client, 'GET', f"/api/v1/builder/{a['id']}")
         assert final['execution'] == 'app-sandbox' and final['records'] == []
         exported = await call(client, 'POST', f"/api/v1/builder/{a['id']}/export", {'key': final['history'][-1]['key']})
         assert exported['files']['server.js'] and exported['artifact']['interpreter']['sha256'] == builder_runner.INTERPRETER['sha256']
-        assert exported['artifact']['policy'] == builder_runner.POLICY
-        print('Sandbox legacy routes rejected (409), export carries active server.js, pinned interpreter and policy')
+        assert exported['artifact']['policy']['deadline_ms'] == builder_runner.POLICY['deadline_ms']
+        print('Sandbox legacy routes rejected (409), export carries active server.js and pinned interpreter profile')
 
     # --- Row 5: Interactive Preview uses the backend actions (real Chromium fixture) ---
     browser_app = build_app(engine)

@@ -4,7 +4,7 @@ import { ArrowRight, Folder } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Brand } from './BuilderHome';
 import ToolFrame from './ToolFrame';
-import { api, submittedProject, takeSubmission, type Project, type Repair, type Turn } from './builderApi';
+import { api, closeRuntime, openRuntime, renewRuntime, submittedProject, takeSubmission, type Project, type Repair, type Turn } from './builderApi';
 import { errorDetail } from '@/lib/resume/api';
 import History from './History';
 import {diagnostics,type Trace} from './OfflineFrame';
@@ -125,6 +125,27 @@ function Editor({id}:{id:string}){
     }).catch(e=>{if(live)fail(errorDetail(e,'Could not open project.'))});
     return ()=>{live=false};
   },[id]);
+  // Single runtime slot: open the backend store for this workspace session, renew, and close on leave.
+  const [lease,setLease]=useState<number>();
+  const sandboxReady=project?.execution==='app-sandbox'&&!!project.files&&project.revision>0;
+  useEffect(()=>{
+    if(!project||!sandboxReady){setLease(undefined);return}
+    let live=true,renew=0,current:number|undefined;
+    const target=project.id, revision=project.revision;
+    openRuntime(target,revision).then(result=>{
+      if(!live){closeRuntime(target,result.generation);return}
+      current=result.generation;setLease(result.generation);
+      renew=window.setInterval(()=>{void renewRuntime(target,result.generation).catch(()=>{
+        // Lease lost (idle expiry or another tab): try to reopen the active revision once.
+        openRuntime(target,revision).then(next=>{
+          if(live){current=next.generation;setLease(next.generation)}
+        }).catch(()=>undefined);
+      })},15000);
+    }).catch(()=>{
+      if(live)setLease(undefined);
+    });
+    return ()=>{live=false;window.clearInterval(renew);if(current)closeRuntime(target,current)};
+  },[project?.id,project?.revision,sandboxReady]);
   useEffect(()=>{
     if(!waiting||isNew)return;
     let live=true,checking=false;
@@ -170,5 +191,5 @@ function Editor({id}:{id:string}){
       </div>}
     </div>:null}
     <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder={question?'Answer the question above…':project?.revision?'Describe a change…':'Describe your app…'} maxLength={2000} value={text} disabled={waiting} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={waiting||!text.trim()||(!project&&!isNew)}>{question?'Send answer':project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>
-  </section><ToolFrame project={project} mode={mode} switchMode={switchMode} status={status} empty={empty} onReady={loaded} onTrace={track} tools={project?.history?.length?<History key={project.revision} project={project} disabled={!!waiting} restore={activate}/>:null}/></div>;
+  </section><ToolFrame project={project} mode={mode} switchMode={switchMode} status={status} empty={empty} onReady={loaded} onTrace={track} lease={lease} tools={project?.history?.length?<History key={project.revision} project={project} disabled={!!waiting} restore={activate}/>:null}/></div>;
 }
