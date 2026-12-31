@@ -11,6 +11,7 @@ import time
 import uuid
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import httpx
 from fastapi import FastAPI, Request
@@ -18,7 +19,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 os.environ.setdefault('ENVIRONMENT', 'dev')
-os.environ['BUILDER_SANDBOX_ROLLOUT'] = 'true'
 
 from routers import builder as b
 from services import builder_ai, builder_runner, builder_versions
@@ -470,11 +470,19 @@ async def run(folder):
         assert len(await rows(a['id'])) == before_rows
         print('B10: lone surrogate and non-finite input -> 422 with no guest execution or writes')
 
-        # ---------------- B07: rollout gate and environment binding ----------------
-        os.environ.pop('BUILDER_SANDBOX_ROLLOUT', None)
-        try:
-            legacy = await call(client, 'POST', '/api/v1/builder', {'text': 'Legacy default'})
-            assert legacy['execution'] == 'isolated-vm', legacy
+        # ---------------- B07: mandatory sandbox and environment binding ----------------
+        with patch.dict(os.environ, {'BUILDER_SANDBOX_ROLLOUT': 'false'}):
+            default = await call(client, 'POST', '/api/v1/builder', {'text': 'Sandbox is mandatory'})
+            assert default['execution'] == 'app-sandbox', default  # obsolete switches have no effect
+        saved_projects = await call(client, 'GET', '/api/v1/builder')
+        for deployment in ({'ENVIRONMENT': ''}, {'ENVIRONMENT': 'prod'}, {'WEB_CONCURRENCY': '2'},
+                           {'IS_LAMBDA': 'true'}, {'AWS_LAMBDA_FUNCTION_NAME': 'test-function'}):
+            with patch.dict(os.environ, deployment):
+                rejected = await call(client, 'POST', '/api/v1/builder', {'text': 'No sandbox available'}, expected=409)
+                assert 'requires a single-worker development backend' in rejected['detail']
+        assert await call(client, 'GET', '/api/v1/builder') == saved_projects
+
+        with patch.dict(os.environ, {'WEB_CONCURRENCY': '2'}):
             # Existing sandbox projects are not downgraded; source/history/export stay readable.
             state = await call(client, 'GET', f"/api/v1/builder/{a['id']}")
             assert state['execution'] == 'app-sandbox' and state['history']
@@ -483,14 +491,12 @@ async def run(folder):
             # One runtime-execution gate blocks actions, probes and opens.
             blocked = await client.post(f"/api/v1/builder/{a['id']}/actions",
                                         json=action_body(sess_a, lease_a, before_rev, 'list_tasks'))
-            assert blocked.status_code == 409 and 'disabled' in blocked.text.lower(), blocked.text
+            assert blocked.status_code == 409 and 'requires a single-worker development backend' in blocked.text, blocked.text
             await open_lease(client, a['id'], sess_a, before_rev, expected=409)
             plan = await call(client, 'POST', f"/api/v1/builder/{a['id']}/plan", {'text': 'build', 'revision': before_rev})
             gen = await client.post(f"/api/v1/builder/{a['id']}/generate", json={'job': plan['job'], 'revision': before_rev, 'session': sess_a})
             assert gen.status_code == 409, gen.text
-        finally:
-            os.environ['BUILDER_SANDBOX_ROLLOUT'] = 'true'
-        # Cleaning up a lease opened before the gate closed is still allowed.
+        # Cleaning up a lease opened before the deployment guard rejected execution is still allowed.
         assert await close_lease(client, a['id'], sess_a, lease_a['generation']) == {'closed': True}
         assert tele()['live_stores'] == 0
         os.environ['ENVIRONMENT'] = 'second-env'
@@ -504,7 +510,7 @@ async def run(folder):
             assert resp.status_code == 404
         finally:
             os.environ['ENVIRONMENT'] = 'dev'
-        print('B07: disabled rollout keeps legacy default without downgrading sandbox projects; cross-environment access denied')
+        print('B07: new apps require a sandbox; incompatible deployments are rejected without creating a project; cross-environment access denied')
 
         # ---------------- B08: policy upgrade keeps history/export readable ----------------
         old_deadline = builder_runner.POLICY['deadline_ms']

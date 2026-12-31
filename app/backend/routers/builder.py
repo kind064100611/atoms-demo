@@ -116,30 +116,21 @@ class Change(Idea):
     repair: Repair | None = None
 
 
-DEV_ROLLOUT = 'BUILDER_SANDBOX_ROLLOUT'
-
-
 def environment():
     return os.environ.get('ENVIRONMENT', 'dev') or 'dev'
 
 
-def sandbox_rollout_enabled():
-    """Server-only development gate. Off unless explicitly enabled outside production."""
-    if environment().lower() in ('prod', 'production'):
-        return False
-    if (os.environ.get('WEB_CONCURRENCY') or '1').strip() not in ('', '1'):
-        return False
-    return os.environ.get(DEV_ROLLOUT, '').strip().lower() in ('1', 'true', 'yes', 'on')
-
-
-def sandbox_execution_enabled():
-    """One runtime-execution gate for sandbox open, actions, probes and restores."""
-    return sandbox_rollout_enabled()
+def sandbox_execution_supported():
+    """The in-process Store can run only in the supported development topology."""
+    return (os.environ.get('ENVIRONMENT', '').strip().lower() in ('dev', 'development')
+            and os.environ.get('IS_LAMBDA', '').strip().lower() not in ('1', 'true', 'yes', 'on')
+            and not os.environ.get('AWS_LAMBDA_FUNCTION_NAME')
+            and (os.environ.get('WEB_CONCURRENCY') or '1').strip() in ('', '1'))
 
 
 def require_sandbox_execution():
-    if not sandbox_execution_enabled():
-        raise HTTPException(409, 'The sandbox runtime is disabled in this deployment. Source, history and export remain available.')
+    if not sandbox_execution_supported():
+        raise HTTPException(409, 'The backend sandbox requires a single-worker development backend outside Lambda. Source, history and export remain available.')
 
 
 @asynccontextmanager
@@ -291,11 +282,10 @@ async def projects(user: Owner):
 
 @router.post('')
 async def create(body: Idea, user: Owner):
-    execution = 'app-sandbox' if sandbox_rollout_enabled() else 'isolated-vm'
+    require_sandbox_execution()
     p = dict(id=str(uuid4()), title=body.text[:60], idea=body.text, messages=[], revision=0, versions=[],
-             execution=execution)
-    if execution == 'app-sandbox':
-        p['runtime'] = ensure_binding(environment(), user.id, p['id'])
+             execution='app-sandbox')
+    p['runtime'] = ensure_binding(environment(), user.id, p['id'])
     async with store(True) as db:
         db.add(Project(user_id=user.id, project_key=p['id'], title=p['title'], body=json.dumps(p)))
     return view(p)
@@ -640,6 +630,7 @@ async def startup(pid: str, body: Startup, user: Owner):
         sandbox = is_sandbox_project(p)
         saved = p['staged']
         if sandbox:
+            require_sandbox_execution()
             probe = saved.get('probe') or {}
             if (not body.started):
                 # Backend verdict may be valid, but the UI startup failed: keep the previous revision.
@@ -812,7 +803,6 @@ async def apply_ops(db, owner, pid, ops):
 
 @router.post('/{pid}/actions')
 async def app_action(pid: str, body: ActionCall, user: Owner):
-    require_sandbox_execution()
     # B10: payload shape/encodability is validated at admission, before any Store is touched.
     try:
         clean_json(body.input)
@@ -824,6 +814,7 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
         _, p = await load(db, user.id, pid)
         if not is_sandbox_project(p):
             raise HTTPException(409, 'This project does not use the backend sandbox.')
+        require_sandbox_execution()
         if not p['versions'] or not is_sandbox(p['versions'][-1].get('files')):
             raise HTTPException(409, 'Generate and activate a sandbox revision first.')
         if p['revision'] != body.revision:
@@ -903,11 +894,11 @@ class RuntimeLease(Strict):
 
 @router.post('/{pid}/runtime/open')
 async def runtime_open(pid: str, body: RuntimeOpen, user: Owner):
-    require_sandbox_execution()
     async with store() as db:
         _, p = await load(db, user.id, pid)
         if not is_sandbox_project(p):
             raise HTTPException(409, 'This project does not use the backend sandbox.')
+        require_sandbox_execution()
         if p['revision'] != body.revision or not p['versions']:
             raise HTTPException(409, 'The active revision changed. Reload the app.')
         version = p['versions'][-1]
@@ -957,7 +948,7 @@ async def runtime_close(pid: str, body: RuntimeLease, user: Owner):
 
 @router.get('/diagnostics/runtime')
 async def runtime_telemetry(user: Owner):
-    if not sandbox_rollout_enabled() or getattr(user, 'role', 'user') != 'admin':
+    if not sandbox_execution_supported() or getattr(user, 'role', 'user') != 'admin':
         raise HTTPException(404, 'Not found.')
     return SLOT.telemetry()
 

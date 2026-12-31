@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.sql.dml import Update
 
 os.environ.setdefault('ENVIRONMENT', 'dev')
-os.environ['BUILDER_SANDBOX_ROLLOUT'] = 'true'
 
 from test_builder_v6 import (  # noqa: E402
     Fixture, Record, action_body, act, b, body_of, build, build_app, builder_ai,
@@ -299,7 +298,7 @@ async def run(folder):
             await open_lease(client, a['id'], sess_a, 3, expected=409)
             blocked = await client.post(f"/api/v1/builder/{a['id']}/actions",
                                         json=action_body(sess_a, lease_a, 3, 'list_tasks'))
-            assert blocked.status_code == 409 and 'disabled' in blocked.text.lower(), blocked.text
+            assert blocked.status_code == 409 and 'requires a single-worker development backend' in blocked.text, blocked.text
             state = await call(client, 'GET', f"/api/v1/builder/{a['id']}")
             assert state['history'], 'history must stay readable while execution is blocked'
             exported = await call(client, 'POST', f"/api/v1/builder/{a['id']}/export",

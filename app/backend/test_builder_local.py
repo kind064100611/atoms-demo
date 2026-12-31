@@ -4,6 +4,7 @@ import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -15,7 +16,11 @@ async def check_source():
     owner = SimpleNamespace(id='local-only')
     idea = ('Make a small seed lot log. Save a label, seeds planted and sprouts as string fields label, planted, sprouts. '
             'Show each lot and its germination percentage (sprouts divided by planted times 100). Require planted > 0. Use draftline.create and list.')
-    pid = (await b.create(b.Idea(text=idea), owner))['id']
+    # Exercise edits on a saved browser-mode project; the real creation API requires a sandbox.
+    pid = str(uuid4())
+    async with b.store(True) as db:
+        db.add(b.Project(user_id=owner.id, project_key=pid, title=idea[:60], body=json.dumps(
+            dict(id=pid, title=idea[:60], idea=idea, messages=[], revision=0, versions=[], execution='isolated-vm'))))
 
     async def decide(text, revision, expected):
         turn = await b.prepare(pid, b.Change(text=text, revision=revision), owner)

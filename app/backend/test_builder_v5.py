@@ -21,7 +21,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 os.environ.setdefault('ENVIRONMENT', 'dev')
-os.environ['BUILDER_SANDBOX_ROLLOUT'] = 'true'
 
 from routers import builder as b
 from services import builder_ai, builder_runner, builder_versions, builder_wasm_probe
