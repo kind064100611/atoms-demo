@@ -16,6 +16,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Download app assets from Git LFS
+        working-directory: .
+        run: git lfs pull --include='app/**' --exclude=''
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
