@@ -132,6 +132,62 @@ def sandbox_rollout_enabled():
     return os.environ.get(DEV_ROLLOUT, '').strip().lower() in ('1', 'true', 'yes', 'on')
 
 
+def sandbox_execution_enabled():
+    """One runtime-execution gate for sandbox open, actions, probes and restores."""
+    return sandbox_rollout_enabled()
+
+
+def require_sandbox_execution():
+    if not sandbox_execution_enabled():
+        raise HTTPException(409, 'The sandbox runtime is disabled in this deployment. Source, history and export remain available.')
+
+
+async def remember_lease(owner, pid, generation, epoch):
+    """Persist the active lease and its write epoch with the project binding."""
+    async with store(True) as db:
+        row, p = await load(db, owner, pid, lock=True)
+        if not is_sandbox_project(p):
+            return
+        runtime = binding_for(p, owner, pid)
+        runtime['lease'] = int(generation)
+        runtime['lease_epoch'] = int(epoch)
+        p['runtime'] = runtime
+        row.body = json.dumps(p)
+
+
+async def revoke_lease(owner, pid, epoch, generation=None):
+    """Durably revoke a stored lease epoch; never revoke a newer lease."""
+    try:
+        async with store(True) as db:
+            row, p = await load(db, owner, pid, lock=True)
+            if not is_sandbox_project(p):
+                return
+            runtime = p.get('runtime') if isinstance(p.get('runtime'), dict) else {}
+            current = int(runtime.get('lease') or 0)
+            if not current:
+                return
+            if generation is not None and current != generation:
+                return
+            runtime['lease'] = 0
+            runtime['lease_epoch'] = int(epoch)
+            p['runtime'] = runtime
+            row.body = json.dumps(p)
+    except HTTPException:
+        pass
+
+
+async def probe_sandbox(owner, session, source, manifest, profile):
+    """Probe through the slot and durably revoke whichever lease the drain released."""
+    before = SLOT.epoch_now()
+    previous = SLOT.identity()
+    try:
+        return await probe_candidate(owner, session, source, manifest, profile, environment())
+    finally:
+        after = SLOT.epoch_now()
+        if after != before and previous is not None:
+            await revoke_lease(previous['owner'], previous['app_id'], after, previous['lease'])
+
+
 async def load(db, owner, pid, revision=None, lock=False):
     query = select(Project).where(Project.user_id == owner, Project.project_key == pid)
     row = await db.scalar(query.with_for_update() if lock else query)
@@ -337,15 +393,18 @@ async def restore(pid: str, body: Restore, user: Owner):
         if n >= probe_p['revision']:
             raise HTTPException(409, 'Select an earlier revision.')
         if sandbox:
+            require_sandbox_execution()
             if not is_sandbox(version.get('files')):
                 raise HTTPException(409, 'Select an earlier sandbox revision.')
             if not executable(version):
                 raise HTTPException(409, 'This revision was built for a different runtime profile and cannot be restored here.')
+            if not body.session:
+                raise HTTPException(422, 'A workspace session is required to probe a sandbox revision.')
     if sandbox:
         try:
             # Through the single slot: releases the active Store, probes with synthetic data only.
-            await probe_candidate(version['files']['server.js'], version['files']['manifest.json'],
-                                  profile_for(version), body.session)
+            await probe_sandbox(user.id, body.session, version['files']['server.js'],
+                                version['files']['manifest.json'], profile_for(version))
         except RunnerError as exc:
             raise HTTPException(exc.status if exc.status in (409, 503) else 422,
                                 f'Restored source failed the sandbox probe: {exc}') from None
@@ -490,6 +549,8 @@ async def revise(pid: str, body: Job, user: Owner):
         context = context_for(p, turn['request'])
         context.update(plan=turn['plan'], framework=turn.get('framework','vanilla'), intent=turn.get('intent','preserve'), repair=turn.get('repair'))
         sandbox = is_sandbox_project(p)
+        if sandbox:
+            require_sandbox_execution()
         previous = context.pop('current')
 
     async def candidate():
@@ -501,13 +562,15 @@ async def revise(pid: str, body: Job, user: Owner):
         saved = spec.model_dump(by_alias=True)
         saved['framework'] = context['framework']
         if sandbox:
+            if not body.session:
+                raise HTTPException(422, 'A workspace session is required to probe a sandbox candidate.')
             # Immutable runtime profile is part of this revision's identity (V6-B08).
             saved['profile'] = runtime_profile()
         saved['digest'] = digest(saved)
         if sandbox:
             try:
-                probe = await probe_candidate(saved['files']['server.js'], saved['files']['manifest.json'],
-                                              saved['profile'], body.session)
+                probe = await probe_sandbox(user.id, body.session, saved['files']['server.js'],
+                                            saved['files']['manifest.json'], saved['profile'])
             except RunnerError as exc:
                 status = exc.status if exc.status in (409, 503) else 422
                 raise HTTPException(status, f'Source not saved: candidate failed the sandbox probe ({exc}). Please simplify or retry.') from None
@@ -716,6 +779,7 @@ async def apply_ops(db, owner, pid, ops):
 
 @router.post('/{pid}/actions')
 async def app_action(pid: str, body: ActionCall, user: Owner):
+    require_sandbox_execution()
     # B10: payload shape/encodability is validated at admission, before any Store is touched.
     try:
         clean_json(body.input)
@@ -733,9 +797,13 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
             raise HTTPException(409, 'The active revision changed. Reload the app before retrying.')
         runtime = p.get('runtime') or {}
         generation = int(runtime.get('generation', 0))
+        lease = int(runtime.get('lease') or 0)
+        lease_epoch = int(runtime.get('lease_epoch') or 0)
         version = p['versions'][-1]
         if not executable(version):
             raise HTTPException(409, 'This revision runs under a different runtime profile.')
+        if lease != body.generation:
+            raise HTTPException(409, 'The app runtime lease changed. Reopen the app.')
         source = version['files']['server.js']
         manifest = version['files']['manifest.json']
         profile = profile_for(version)
@@ -744,8 +812,9 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
         records_generation = int(runtime.get('records_generation', 0))
     try:
         # Admission + execution both go through the single runtime slot; no DB lock is held.
-        result = await invoke_active(body.session, pid, revision, body.generation, digest(version), profile,
-                                     source, manifest, body.action, body.input, snapshot)
+        result = await invoke_active(user.id, environment(), body.session, pid, revision, body.generation,
+                                     digest(version), profile, source, manifest, body.action, body.input,
+                                     snapshot, lease_epoch)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
     if not 200 <= result['status'] < 300:
@@ -765,6 +834,8 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
         runtime = p.get('runtime') or {}
         if int(runtime.get('generation', 0)) != generation:
             raise HTTPException(409, 'The active app generation changed. Retry the action.')
+        if int(runtime.get('lease') or 0) != body.generation or int(runtime.get('lease_epoch') or 0) != lease_epoch:
+            raise HTTPException(409, 'The app runtime lease changed or was revoked. Reopen the app before retrying.')
         if int(runtime.get('records_generation', 0)) != records_generation:
             raise HTTPException(409, 'Records changed. Reload the app before retrying.')
         if not p['versions'] or digest(p['versions'][-1]) != digest(version):
@@ -772,13 +843,14 @@ async def app_action(pid: str, body: ActionCall, user: Owner):
         after_read = hooks.get('after_fence_read')
         if after_read is not None:
             await after_read(pid)
+        # Atomic lease fence: close/switch/probe/idle expiry revokes the slot epoch.
+        if not SLOT.lease_current(user.id, environment(), body.session, pid, body.generation, lease_epoch):
+            raise HTTPException(409, 'The app runtime lease changed or was revoked. Reopen the app before retrying.')
         # B02: compare-and-swap on the project row is the first write in this transaction.
         # If anything above changed after our read, the CAS fails and nothing commits.
         runtime['records_generation'] = records_generation + 1
         p['runtime'] = runtime
         new_body = json.dumps(p)
-        # B02: compare-and-swap on the project row is the first write in this transaction.
-        # If anything above changed after our read, the CAS fails and nothing commits.
         cas = await db.execute(
             update(Project)
             .where(Project.project_key == pid, Project.user_id == user.id, Project.body == row.body)
@@ -803,6 +875,7 @@ class RuntimeLease(Strict):
 
 @router.post('/{pid}/runtime/open')
 async def runtime_open(pid: str, body: RuntimeOpen, user: Owner):
+    require_sandbox_execution()
     async with store() as db:
         _, p = await load(db, user.id, pid)
         if not is_sandbox_project(p):
@@ -817,12 +890,17 @@ async def runtime_open(pid: str, body: RuntimeOpen, user: Owner):
         source = version['files']['server.js']
         manifest = version['files']['manifest.json']
         profile = profile_for(version)
+    previous = SLOT.identity()
     try:
         lease = await asyncio.to_thread(
             SLOT.open, user.id, body.session, pid, environment(), body.revision, digest(version),
             profile, source, manifest)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
+    await remember_lease(user.id, pid, lease['generation'], lease['epoch'])
+    if previous is not None and (previous['owner'] != user.id or previous['app_id'] != pid):
+        # Switching apps/sessions: durably revoke the previous project's lease epoch.
+        await revoke_lease(previous['owner'], previous['app_id'], lease['epoch'], previous['lease'])
     return {'generation': lease['generation'], 'revision': lease['revision'], 'app': lease['app']}
 
 
@@ -841,9 +919,12 @@ async def runtime_close(pid: str, body: RuntimeLease, user: Owner):
     async with store() as db:
         await load(db, user.id, pid)
     try:
-        return SLOT.close(body.session, body.generation)
+        result = await asyncio.to_thread(SLOT.close, body.session, body.generation)
     except RunnerError as exc:
         raise HTTPException(exc.status, str(exc)) from None
+    if result.get('revoked') == body.generation:
+        await revoke_lease(user.id, pid, SLOT.epoch_now(), body.generation)
+    return {'closed': True}
 
 
 @router.get('/diagnostics/runtime')

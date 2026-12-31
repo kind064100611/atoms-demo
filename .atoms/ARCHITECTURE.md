@@ -88,6 +88,19 @@ Decision: new **Build my app** projects are `execution: "app-sandbox"`; legacy p
 | Homepage | Order Résumé → Calculator → Snake; center-nearest inner-card emphasis; prompt shortcut order | `BuilderHome.tsx`, `builder.css`, `scripts/home-check.mjs` |
 | Tests | V6 lifecycle + B01–B10 contract, V5 contract, legacy suite, homepage Chromium check, CI updated | `test_builder_v6.py`, `test_builder_v5.py`, `test_builder_http.py`, `.github/workflows/builder.yml` |
 
+## V7 Carousel Motion and Runtime Lease Hardening
+
+| Piece | Role | Location |
+| --- | --- | --- |
+| Carousel motion | f43996f lift/tilt/depth + unique 1.12× focus taper, spotlight/featured ring, separate rail translate, unscaled slot geometry, focus-centered keyboard | `app/frontend/src/pages/{BuilderHome.tsx,builder.css}` |
+| Lifecycle ownership | `_transition` lock held across drain → opening → construct → publish/dispose; construct failure disposes before empty; `after_construct` hook | `app/backend/services/builder_runner.py` |
+| Admission + identity | `invoke` acquires `_action` first, then checks owner/environment/session/app/revision/digest/lease/epoch and captures guest | `app/backend/services/builder_runner.py` |
+| Lease epoch fence | Slot `epoch` bumped per disposal/new lease; project `runtime.lease`/`lease_epoch` persisted on open, revoked on switch/close/probe, re-checked with CAS inside commit tx | `builder_runner.py`, `routers/builder.py` |
+| Session + execution gate | Sandbox generate/restore require workspace session before drain; one gate (`sandbox_execution_enabled`) for open/actions/probes/restores; close/export/history stay available | `routers/builder.py` |
+| Preview lease UX | `opening/busy/expired/active` state machine, deduped retry, latest-generation heartbeat, authenticated close, late-lease release, `leaseRef` in OfflineFrame | `Workspace.tsx`, `ToolFrame.tsx`, `OfflineFrame.tsx`, `builderApi.ts` |
+| V5 digest | Exact historical `V5_POLICY` (max_concurrency=4, queue_timeout_s=1.0, no mount); real V5 fixture digest verified; execution blocked until verified rebuild | `builder_runner.py` |
+| Tests | `test_builder_v7.py` (R01–R05, R08), `scripts/lease-check.mjs` (R06/R07), extended `scripts/home-check.mjs` (wheel + old vs new), CI updated | `app/backend`, `app/frontend/scripts`, `.github/workflows/builder.yml` |
+
 ## File Tree Plan
 
 - `app/backend/schemas/resume.py`, `services/resume_{common,ai,pdf,payment}.py`, `routers/resume.py`, `routers/resume_webhook.py`

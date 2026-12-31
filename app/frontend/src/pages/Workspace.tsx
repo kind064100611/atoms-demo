@@ -4,7 +4,7 @@ import { ArrowRight, Folder } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Brand } from './BuilderHome';
 import ToolFrame from './ToolFrame';
-import { api, closeRuntime, openRuntime, renewRuntime, submittedProject, takeSubmission, type Project, type Repair, type Turn } from './builderApi';
+import { api, closeRuntime, openRuntime, renewRuntime, submittedProject, takeSubmission, workspaceSession, RuntimeError, type Project, type Repair, type RuntimeLeaseState, type Turn } from './builderApi';
 import { errorDetail } from '@/lib/resume/api';
 import History from './History';
 import {diagnostics,type Trace} from './OfflineFrame';
@@ -105,7 +105,7 @@ function Editor({id}:{id:string}){
       setProject(prev=>prev&&({...prev,messages:[...prev.messages.filter(item=>item.job!==turn.job),turn]}));
       setPending('');setText('');
       if(turn.state!=='planned')return;
-      const job={job:turn.job,revision:p.revision};
+      const job={job:turn.job,revision:p.revision,session:workspaceSession()};
       const candidate=await api<Pick<Project,'files'|'records'>>(path+'/generate',job);
       const started=await import('./OfflineFrame').then(m=>m.checkStartup(candidate)).catch(()=>false);
       const updated=await api<Project>(path+'/startup',{...job,started});
@@ -126,26 +126,47 @@ function Editor({id}:{id:string}){
     return ()=>{live=false};
   },[id]);
   // Single runtime slot: open the backend store for this workspace session, renew, and close on leave.
-  const [lease,setLease]=useState<number>();
+  const [lease,setLease]=useState<RuntimeLeaseState>();
+  const [retryToken,setRetryToken]=useState(0);
   const sandboxReady=project?.execution==='app-sandbox'&&!!project.files&&project.revision>0;
   useEffect(()=>{
     if(!project||!sandboxReady){setLease(undefined);return}
-    let live=true,renew=0,current:number|undefined;
+    let live=true,renew=0,current=0,opening=false,heartbeat=false;
     const target=project.id, revision=project.revision;
-    openRuntime(target,revision).then(result=>{
-      if(!live){closeRuntime(target,result.generation);return}
-      current=result.generation;setLease(result.generation);
-      renew=window.setInterval(()=>{void renewRuntime(target,result.generation).catch(()=>{
-        // Lease lost (idle expiry or another tab): try to reopen the active revision once.
-        openRuntime(target,revision).then(next=>{
-          if(live){current=next.generation;setLease(next.generation)}
-        }).catch(()=>undefined);
-      })},15000);
-    }).catch(()=>{
-      if(live)setLease(undefined);
-    });
+    function activate(generation:number){
+      current=generation;
+      setLease({status:'active',generation,revision});
+      if(!renew)renew=window.setInterval(()=>{void beat()},15000);
+    }
+    async function beat(){
+      if(!live||!current||heartbeat)return;
+      heartbeat=true;
+      try{
+        // Always renew the latest generation, including after a reopen.
+        await renewRuntime(target,current);
+      }catch{
+        // Lease lost (idle expiry or another workspace): reopen once, deduped.
+        await attempt('renew');
+      }finally{heartbeat=false}
+    }
+    async function attempt(reason:'initial'|'renew'|'retry'){
+      if(!live||opening)return;
+      opening=true;
+      if(reason!=='renew'||current===0)setLease({status:'opening',revision});
+      try{
+        const result=await openRuntime(target,revision);
+        if(!live){closeRuntime(target,result.generation);return}
+        activate(result.generation);
+      }catch(error){
+        if(!live)return;
+        const status=error instanceof RuntimeError?error.status:undefined;
+        const message=error instanceof Error?error.message:'The app runtime is unavailable.';
+        setLease({status:status===503?'busy':'expired',revision,message});
+      }finally{opening=false}
+    }
+    void attempt('initial');
     return ()=>{live=false;window.clearInterval(renew);if(current)closeRuntime(target,current)};
-  },[project?.id,project?.revision,sandboxReady]);
+  },[project?.id,project?.revision,sandboxReady,retryToken]);
   useEffect(()=>{
     if(!waiting||isNew)return;
     let live=true,checking=false;
@@ -191,5 +212,5 @@ function Editor({id}:{id:string}){
       </div>}
     </div>:null}
     <form onSubmit={e=>{e.preventDefault();void send(project,text)}}><textarea aria-label="Agent request" placeholder={question?'Answer the question above…':project?.revision?'Describe a change…':'Describe your app…'} maxLength={2000} value={text} disabled={waiting} onChange={e=>setText(e.target.value)}/><button className="primary" disabled={waiting||!text.trim()||(!project&&!isNew)}>{question?'Send answer':project?.revision?'Send change':'Build my app'} <ArrowRight size={17}/></button></form>
-  </section><ToolFrame project={project} mode={mode} switchMode={switchMode} status={status} empty={empty} onReady={loaded} onTrace={track} lease={lease} tools={project?.history?.length?<History key={project.revision} project={project} disabled={!!waiting} restore={activate}/>:null}/></div>;
+  </section><ToolFrame project={project} mode={mode} switchMode={switchMode} status={status} empty={empty} onReady={loaded} onTrace={track} lease={lease} onRetryLease={()=>setRetryToken(t=>t+1)} tools={project?.history?.length?<History key={project.revision} project={project} disabled={!!waiting} restore={activate}/>:null}/></div>;
 }

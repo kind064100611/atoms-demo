@@ -41,11 +41,25 @@ POLICY = {
 }
 
 # V5 revisions were hashed with this exact profile (no mount contract key).
-V5_POLICY = {k: v for k, v in POLICY.items() if k not in ('max_concurrency', 'queue_timeout_s')}
-V5_POLICY.update(fuel=300_000_000, deadline_ms=500, memory_bytes=32 * 1024 * 1024,
-                 runtime_memory_bytes=16 * 1024 * 1024, max_stack_bytes=512 * 1024,
-                 max_source_bytes=64 * 1024, max_input_bytes=24 * 1024, max_records_bytes=96 * 1024,
-                 max_output_bytes=24 * 1024, max_ops=64, max_records=200, max_actions=32)
+# Historical V5 policy keys are part of the hash: max_concurrency and
+# queue_timeout_s were present in V5 and must stay here, even though V6/V7
+# execution no longer uses them (the single slot replaced the old 4-Store pool).
+V5_POLICY = {
+    'fuel': 300_000_000,
+    'deadline_ms': 500,
+    'memory_bytes': 32 * 1024 * 1024,
+    'runtime_memory_bytes': 16 * 1024 * 1024,
+    'max_stack_bytes': 512 * 1024,
+    'max_source_bytes': 64 * 1024,
+    'max_input_bytes': 24 * 1024,
+    'max_records_bytes': 96 * 1024,
+    'max_output_bytes': 24 * 1024,
+    'max_ops': 64,
+    'max_records': 200,
+    'max_concurrency': 4,
+    'queue_timeout_s': 1.0,
+    'max_actions': 32,
+}
 _V5_INTERPRETER = {'name': INTERPRETER['name'], 'version': INTERPRETER['version'],
                    'sha256': INTERPRETER['sha256'], 'abi': INTERPRETER['abi']}
 V5_PROFILE = {'interpreter': _V5_INTERPRETER, 'policy': V5_POLICY}
@@ -66,6 +80,7 @@ def profile_key(profile):
 TICK_MS = 5
 IDLE_EPOCH_TICKS = 10 ** 9
 DRAIN_TIMEOUT_S = 2.0
+TRANSITION_TIMEOUT_S = 2.0
 PRELUDE = r"""
 var __ops = [];
 var __records = [];
@@ -566,12 +581,14 @@ class RuntimeSlot:
     def __init__(self):
         self._lock = threading.RLock()
         self._action = threading.Lock()
+        self._transition = threading.Lock()
         self.state = 'empty'
         self.owner = None
         self.session = None
         self.app_id = None
         self.environment = None
         self.lease = 0
+        self.epoch = 0
         self.revision = 0
         self.digest = ''
         self.profile_key = ''
@@ -593,8 +610,10 @@ class RuntimeSlot:
             return {
                 **self.counters,
                 'state': self.state,
+                'epoch': self.epoch,
                 'active': None if self.state != 'active' else {
                     'app': self.app_id, 'revision': self.revision, 'lease': self.lease,
+                    'epoch': self.epoch,
                     'session': hashlib.sha256(str(self.session).encode()).hexdigest()[:12],
                 },
             }
@@ -604,6 +623,15 @@ class RuntimeSlot:
         self.counters['live_stores'] += 1
         self.counters['peak_active_stores'] = max(
             self.counters['peak_active_stores'], self.counters['live_stores'])
+
+    def _clear_identity(self):
+        self.owner = self.session = self.app_id = self.environment = None
+        self.source = None
+        self._manifest = None
+        self.policy = None
+        self.revision = 0
+        self.digest = ''
+        self.profile_key = ''
 
     def _dispose_guest(self):
         """Dispose the current guest. Returns True when confirmed."""
@@ -629,33 +657,55 @@ class RuntimeSlot:
         self.counters['teardown_ok'] += 1
         return True
 
+    def _dispose_and_clear(self):
+        """Dispose the guest; clear the published identity only after disposal is confirmed."""
+        ok = self._dispose_guest()
+        if ok:
+            self._clear_identity()
+        return ok
+
     def recover(self):
         """Retry disposal after a failed teardown; only then may a new Store open."""
-        with self._lock:
-            if self.state != 'failed':
-                return self.state
-            if not self._dispose_guest():
-                return self.state
-            self.state = 'empty'
-            self.owner = self.session = self.app_id = self.environment = None
-            self.source = None
-            self._manifest = None
-            self.revision = 0
-            self.digest = ''
-            self.profile_key = ''
+        if not self._transition.acquire(timeout=TRANSITION_TIMEOUT_S):
             return self.state
+        try:
+            with self._lock:
+                if self.state != 'failed':
+                    return self.state
+                if not self._dispose_and_clear():
+                    return self.state
+                self.state = 'empty'
+                return self.state
+        finally:
+            self._transition.release()
 
-    def _new_guest(self, source, policy):
-        guest = _Guest(source, policy)
-        self._opened_store()
-        return guest
+    def _construct(self, source, policy):
+        """Create the guest while the transition owner has reserved state == 'opening'."""
+        try:
+            guest = _Guest(source, policy)
+            with self._lock:
+                self._guest = guest
+                self._opened_store()
+            hook = self.hooks.get('after_construct')
+            if hook is not None:
+                hook()
+            return guest
+        except Exception as exc:
+            with self._lock:
+                ok = self._dispose_and_clear()
+                self.state = 'empty' if ok else 'failed'
+            if not ok:
+                raise RunnerBlocked() from None
+            if isinstance(exc, (RunnerError, RunnerBlocked)):
+                raise
+            raise RunnerError('Guest failed to start', 500) from None
 
     def _drain_and_close(self, wait=True):
-        """Fence new actions, wait for the in-flight action, dispose. Caller holds nothing."""
+        """Fence new actions, wait for the in-flight action, dispose. Caller holds _transition."""
         with self._lock:
             if self.state == 'empty':
                 return True
-            if self.state == 'failed':
+            if self.state in ('failed', 'opening'):
                 return False
             self.state = 'draining'
         acquired = self._action.acquire(timeout=DRAIN_TIMEOUT_S if wait else 0)
@@ -674,15 +724,11 @@ class RuntimeSlot:
             return False
         try:
             with self._lock:
-                ok = self._dispose_guest()
-                self.state = 'empty' if ok else 'failed'
+                ok = self._dispose_and_clear()
                 if ok:
-                    self.owner = self.session = self.app_id = self.environment = None
-                    self.source = None
-                    self.policy = None
-                    self.revision = 0
-                    self.digest = ''
-                    self.profile_key = ''
+                    # Every confirmed disposal revokes the lease epoch.
+                    self.epoch += 1
+                self.state = 'empty' if ok else 'failed'
                 return ok
         finally:
             self._action.release()
@@ -693,58 +739,78 @@ class RuntimeSlot:
         validate_source(source)
         _manifest_actions(manifest)
         policy = profile['policy']
-        with self._lock:
-            if self.state == 'failed':
+        if not self._transition.acquire(timeout=TRANSITION_TIMEOUT_S):
+            with self._lock:
                 self.counters['rejected_busy'] += 1
+            raise RunnerBusy()
+        try:
+            with self._lock:
+                if self.state == 'failed':
+                    self.counters['rejected_busy'] += 1
+                    raise RunnerBlocked()
+                if self.state == 'active':
+                    same = (self.owner == owner and self.session == session and self.app_id == app_id
+                            and self.revision == revision and self.digest == digest
+                            and self.profile_key == profile_key(profile))
+                    if same:
+                        self.last_activity = time.monotonic()
+                        return self._lease()
+                    if self.session != session:
+                        self.counters['rejected_busy'] += 1
+                        raise RunnerBusy()
+                    # Same workspace session switching app or activating a new revision.
+            if not self._drain_and_close(wait=True):
                 raise RunnerBlocked()
-            if self.state == 'active':
-                same = (self.owner == owner and self.session == session and self.app_id == app_id
-                        and self.revision == revision and self.digest == digest
-                        and self.profile_key == profile_key(profile))
-                if same:
-                    self.last_activity = time.monotonic()
-                    return self._lease()
-                if self.session != session:
+            with self._lock:
+                if self.state != 'empty':
                     self.counters['rejected_busy'] += 1
                     raise RunnerBusy()
-                # Same workspace session switching app or activating a new revision.
-        if not self._drain_and_close(wait=True):
-            raise RunnerBlocked()
-        with self._lock:
-            if self.state != 'empty':
-                self.counters['rejected_busy'] += 1
-                raise RunnerBusy()
-            self.state = 'opening'
-        try:
-            guest = self._new_guest(source, policy)
-        except RunnerError:
+                self.state = 'opening'
+            self._construct(source, policy)
             with self._lock:
-                self.state = 'empty'
-            raise
-        except Exception:
-            with self._lock:
-                self.state = 'empty'
-            raise RunnerError('Guest failed to start', 500) from None
-        with self._lock:
-            self._guest = guest
-            self.owner = owner
-            self.session = session
-            self.app_id = app_id
-            self.environment = environment
-            self.revision = revision
-            self.digest = digest
-            self.profile_key = profile_key(profile)
-            self.source = source
-            self._manifest = manifest
-            self.policy = policy
-            self.lease += 1
-            self.state = 'active'
-            self.last_activity = time.monotonic()
-            self.counters['opens'] += 1
-            return self._lease()
+                self.owner = owner
+                self.session = session
+                self.app_id = app_id
+                self.environment = environment
+                self.revision = revision
+                self.digest = digest
+                self.profile_key = profile_key(profile)
+                self.source = source
+                self._manifest = manifest
+                self.policy = policy
+                self.lease += 1
+                self.epoch += 1
+                self.state = 'active'
+                self.last_activity = time.monotonic()
+                self.counters['opens'] += 1
+                return self._lease()
+        finally:
+            self._transition.release()
 
     def _lease(self):
-        return {'generation': self.lease, 'revision': self.revision, 'app': self.app_id}
+        return {'generation': self.lease, 'revision': self.revision, 'app': self.app_id,
+                'epoch': self.epoch}
+
+    def identity(self):
+        """Snapshot the active lease identity (used to revoke the previous project on a switch)."""
+        with self._lock:
+            if self.state != 'active':
+                return None
+            return dict(owner=self.owner, session=self.session, app_id=self.app_id,
+                        environment=self.environment, lease=self.lease,
+                        revision=self.revision, epoch=self.epoch)
+
+    def epoch_now(self):
+        with self._lock:
+            return self.epoch
+
+    def lease_current(self, owner, environment, session, app_id, generation, epoch=None):
+        """True only while this exact lease is still the one active Store."""
+        with self._lock:
+            return (self.state == 'active' and self.owner == owner
+                    and self.environment == environment and self.session == session
+                    and self.app_id == app_id and self.lease == generation
+                    and (epoch is None or self.epoch == epoch))
 
     def touch(self, session, generation):
         with self._lock:
@@ -756,72 +822,80 @@ class RuntimeSlot:
             return {'generation': self.lease}
 
     def close(self, session, generation):
-        with self._lock:
-            if self.state == 'empty':
-                return {'closed': True}
-            if self.state == 'failed':
+        if not self._transition.acquire(timeout=TRANSITION_TIMEOUT_S):
+            raise RunnerBusy()
+        try:
+            with self._lock:
+                if self.state == 'empty':
+                    return {'closed': True, 'revoked': None}
+                if self.state == 'failed':
+                    raise RunnerBlocked()
+                if self.session != session:
+                    raise RunnerBusy()
+                if self.lease != generation:
+                    # A newer lease replaced the one this caller knew; nothing to close.
+                    return {'closed': True, 'revoked': None}
+            if not self._drain_and_close(wait=True):
                 raise RunnerBlocked()
-            if self.session != session:
-                raise RunnerBusy()
-            if self.lease != generation:
-                # A newer lease replaced the one this caller knew; nothing to close.
-                return {'closed': True}
-        if not self._drain_and_close(wait=True):
-            raise RunnerBlocked()
-        with self._lock:
-            self.counters['closes'] += 1
-        return {'closed': True}
+            with self._lock:
+                self.counters['closes'] += 1
+            return {'closed': True, 'revoked': generation}
+        finally:
+            self._transition.release()
 
     def expire_idle(self):
         timeout = float(os.environ.get('BUILDER_SANDBOX_IDLE_SECONDS', '60') or '60')
         with self._lock:
             if self.state != 'active' or time.monotonic() - self.last_activity < timeout:
                 return False
-            if not self._action.acquire(False):
-                return False  # an action is in flight; its deadline bounds it
+        if not self._transition.acquire(False):
+            return False
         try:
             with self._lock:
                 if self.state != 'active' or time.monotonic() - self.last_activity < timeout:
                     return False
-                ok = self._dispose_guest()
-                self.state = 'empty' if ok else 'failed'
-                if ok:
-                    self.owner = self.session = self.app_id = self.environment = None
-                    self.source = None
-                    self.revision = 0
-                    self.digest = ''
-                    self.profile_key = ''
-                    self.counters['idle_expired'] += 1
-                return ok
+            if not self._action.acquire(False):
+                return False  # an action is in flight; its deadline bounds it
+            try:
+                with self._lock:
+                    if self.state != 'active' or time.monotonic() - self.last_activity < timeout:
+                        return False
+                    ok = self._dispose_and_clear()
+                    if ok:
+                        self.epoch += 1
+                        self.counters['idle_expired'] += 1
+                    self.state = 'empty' if ok else 'failed'
+                    return ok
+            finally:
+                self._action.release()
         finally:
-            self._action.release()
+            self._transition.release()
 
     # -- invocation
-    def invoke(self, session, app_id, revision, generation, digest, profile, action, payload, records):
-        validate_source(self.source or '')
-        with self._lock:
-            if self.state != 'active':
-                self.counters['rejected_stale'] += 1
-                raise RunnerError('The app runtime is not open. Reopen the app.', 409)
-            if (self.session != session or self.app_id != app_id or self.lease != generation
-                    or self.revision != revision or self.digest != digest
-                    or self.profile_key != profile_key(profile)):
-                self.counters['rejected_stale'] += 1
-                raise RunnerError('The active app runtime changed. Reopen the app.', 409)
-            if self._action.locked():
-                self.counters['rejected_busy'] += 1
-                raise RunnerBusy()
-        # Admission happens before any executor work; no waiting queue.
+    def invoke(self, owner, environment, session, app_id, revision, generation, digest, profile,
+               action, payload, records, epoch=None):
+        # Admission first: no waiting queue. Identity is verified only after the
+        # action lock is held, so a replacement cannot slip between check and use.
         if not self._action.acquire(False):
-            self.counters['rejected_busy'] += 1
+            with self._lock:
+                self.counters['rejected_busy'] += 1
             raise RunnerBusy()
         try:
             with self._lock:
                 if self.state != 'active' or self._guest is None:
-                    raise RunnerError('The app runtime was released. Reopen the app.', 409)
+                    self.counters['rejected_stale'] += 1
+                    raise RunnerError('The app runtime is not open. Reopen the app.', 409)
+                if (self.owner != owner or self.environment != environment
+                        or self.session != session or self.app_id != app_id
+                        or self.lease != generation or self.revision != revision
+                        or self.digest != digest or self.profile_key != profile_key(profile)
+                        or (epoch is not None and self.epoch != epoch)):
+                    self.counters['rejected_stale'] += 1
+                    raise RunnerError('The active app runtime changed. Reopen the app.', 409)
                 guest = self._guest
                 source = self.source
                 manifest = self._manifest
+                policy = self.policy
             snapshot = validate_dispatch(source, manifest, action, payload, records)
             try:
                 data = guest.call(action, payload, snapshot)
@@ -833,10 +907,13 @@ class RuntimeSlot:
                         self.state = 'failed'
                         raise RunnerBlocked() from None
                     try:
-                        self._guest = self._new_guest(source, self.policy)
+                        guest = _Guest(source, policy)
+                        self._guest = guest
+                        self._opened_store()
                         self.counters['trap_reopens'] += 1
                     except Exception:
                         self.state = 'empty'
+                        self._clear_identity()
                         raise RunnerError('The guest stopped and could not be reopened.', 500) from None
                 raise
             self.last_activity = time.monotonic()
@@ -852,66 +929,83 @@ class RuntimeSlot:
         return {'status': result['status'], 'body': result['body'], 'ops': ops}
 
     # -- candidate probes / restores: also go through the slot
-    def probe(self, source, manifest, profile, session=None, synthetic=None):
-        """Release the active Store (same session), open the candidate, probe every action, dispose."""
+    def probe(self, owner, session, source, manifest, profile, synthetic=None, environment=None):
+        """Release the active Store (same workspace session), open the candidate, probe, dispose."""
         validate_source(source)
         actions = _manifest_actions(manifest)
         policy = profile['policy']
-        with self._lock:
-            if self.state == 'failed':
-                raise RunnerBlocked()
-            if self.state == 'active' and session is not None and self.session != session:
-                self.counters['rejected_busy'] += 1
-                raise RunnerBusy()
-        if not self._drain_and_close(wait=True):
-            raise RunnerBlocked()
-        with self._lock:
-            self.state = 'opening'
-            self.counters['probes'] += 1
-        rows = synthetic if synthetic is not None else [
-            {'id': '00000000-0000-4000-8000-000000000001', 'version': 1,
-             'values': {'text': 'probe', 'done': 'no'}}]
-        results = []
-        error = None
-        try:
-            guest = self._new_guest(source, policy)
-            self._guest = guest
-            for action in actions:
-                data = guest.call(action, {}, rows)
-                item = self._interpret(data)
-                if item['ops'] and not 200 <= item['status'] < 300:
-                    raise RunnerError('Candidate queued writes on a non-2xx result', 422)
-                results.append({'action': action, 'status': item['status'], 'ops': len(item['ops'])})
-            if not any(200 <= r['status'] < 300 for r in results):
-                raise RunnerError('Candidate has no action that succeeds with empty input', 422)
-        except RunnerError as exc:
-            error = exc
-        except Exception:
-            error = RunnerError('Candidate probe failed', 500)
-        finally:
+        if not self._transition.acquire(timeout=TRANSITION_TIMEOUT_S):
             with self._lock:
-                ok = self._dispose_guest()
-                self.state = 'empty' if ok else 'failed'
-        if error is not None:
-            raise error
-        if not ok:
-            raise RunnerBlocked()
-        return {'ok': True, 'actions': results, 'interpreter': INTERPRETER['sha256'],
-                'profile': profile_key(profile)}
+                self.counters['rejected_busy'] += 1
+            raise RunnerBusy()
+        try:
+            with self._lock:
+                if self.state == 'failed':
+                    raise RunnerBlocked()
+                if self.state == 'active':
+                    if (session is None or self.session != session
+                            or (owner is not None and self.owner != owner)
+                            or (environment is not None and self.environment != environment)):
+                        self.counters['rejected_busy'] += 1
+                        raise RunnerBusy()
+            if not self._drain_and_close(wait=True):
+                raise RunnerBlocked()
+            with self._lock:
+                self.state = 'opening'
+                self.counters['probes'] += 1
+            rows = synthetic if synthetic is not None else [
+                {'id': '00000000-0000-4000-8000-000000000001', 'version': 1,
+                 'values': {'text': 'probe', 'done': 'no'}}]
+            results = []
+            error = None
+            ok = False
+            try:
+                self._construct(source, policy)
+                guest = self._guest
+                for action in actions:
+                    data = guest.call(action, {}, rows)
+                    item = self._interpret(data)
+                    if item['ops'] and not 200 <= item['status'] < 300:
+                        raise RunnerError('Candidate queued writes on a non-2xx result', 422)
+                    results.append({'action': action, 'status': item['status'], 'ops': len(item['ops'])})
+                if not any(200 <= r['status'] < 300 for r in results):
+                    raise RunnerError('Candidate has no action that succeeds with empty input', 422)
+            except RunnerError as exc:
+                error = exc
+            except RunnerBlocked:
+                error = RunnerBlocked()
+            except Exception:
+                error = RunnerError('Candidate probe failed', 500)
+            finally:
+                with self._lock:
+                    ok = self._dispose_and_clear()
+                    if ok:
+                        self.epoch += 1
+                    self.state = 'empty' if ok else 'failed'
+            if error is not None:
+                raise error
+            if not ok:
+                raise RunnerBlocked()
+            return {'ok': True, 'actions': results, 'interpreter': INTERPRETER['sha256'],
+                    'profile': profile_key(profile)}
+        finally:
+            self._transition.release()
 
 
 SLOT = RuntimeSlot()
 
 
-async def invoke_active(session, app_id, revision, generation, digest, profile, source, manifest, action, payload, records):
-    """Kept for callers: run one action through the single slot (blocking work in a thread)."""
+async def invoke_active(owner, environment, session, app_id, revision, generation, digest, profile,
+                        source, manifest, action, payload, records, epoch=None):
+    """Run one action through the single slot (blocking work in a thread)."""
 
     def run():
-        return SLOT.invoke(session, app_id, revision, generation, digest, profile, action, payload, records)
+        return SLOT.invoke(owner, environment, session, app_id, revision, generation, digest,
+                           profile, action, payload, records, epoch)
 
     return await asyncio.to_thread(run)
 
 
-async def probe_candidate(source, manifest, profile=None, session=None):
+async def probe_candidate(owner, session, source, manifest, profile=None, environment=None):
     profile = profile or runtime_profile()
-    return await asyncio.to_thread(SLOT.probe, source, manifest, profile, session)
+    return await asyncio.to_thread(SLOT.probe, owner, session, source, manifest, profile, None, environment)

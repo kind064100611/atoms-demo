@@ -14,6 +14,8 @@ jobs:
         working-directory: app/frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -28,5 +30,5 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm exec tsc -p tsconfig.app.json --noEmit && pnpm run lint && pnpm run build
       - run: node scripts/runner-check.mjs && node scripts/code-pane-check.mjs && node scripts/react-proof.mjs
-      - run: tmp=$(mktemp -d) && node scripts/home-check.mjs "$tmp"
-      - run: cd ../backend && python test_builder_http.py && python test_builder_v5.py && python test_builder_v6.py
+      - run: tmp=$(mktemp -d) && node scripts/home-check.mjs "$tmp" && node scripts/lease-check.mjs "$tmp"
+      - run: cd ../backend && python test_builder_http.py && python test_builder_v5.py && python test_builder_v6.py && python test_builder_v7.py

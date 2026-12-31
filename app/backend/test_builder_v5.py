@@ -137,10 +137,10 @@ async def call(client, method, path, data=None, headers=None, expected=200):
     return response.json() if response.content else None
 
 
-async def build(client, pid, text='build', revision=0, started=True):
+async def build(client, pid, text='build', revision=0, started=True, session='session-v5-a'):
     turn = await call(client, 'POST', f'/api/v1/builder/{pid}/plan', {'text': text, 'revision': revision})
     job = {'job': turn['job'], 'revision': revision}
-    await call(client, 'POST', f'/api/v1/builder/{pid}/generate', job)
+    await call(client, 'POST', f'/api/v1/builder/{pid}/generate', {**job, 'session': session})
     return await call(client, 'POST', f'/api/v1/builder/{pid}/startup', {**job, 'started': started})
 
 

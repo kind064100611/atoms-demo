@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, type Project } from './builderApi';
+import { api, workspaceSession, type Project } from './builderApi';
 
 export default function History({project,disabled,restore}:{project:Project;disabled:boolean;restore:(p:Project)=>void}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -7,7 +7,7 @@ export default function History({project,disabled,restore}:{project:Project;disa
     if(rollback&&!confirm(`Restore revision ${n} as a new revision? Records and conversation will stay.`))return;
     setBusy(true);setError('');
     try{
-      if(rollback)restore(await api<Project>(`/${project.id}/restore`,{key,revision:project.revision}));
+      if(rollback)restore(await api<Project>(`/${project.id}/restore`,{key,revision:project.revision,session:workspaceSession()}));
       else await import('./exportRevision').then(m=>m.download(project.id,key,n));
     }catch{setError('Could not complete this action. Reload to check the latest version.')}
     finally{setBusy(false)}

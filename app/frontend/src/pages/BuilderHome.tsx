@@ -46,7 +46,7 @@ function Gallery(){
   useEffect(()=>{
     const el=wrap.current!, row=rail.current!;
     const media=matchMedia('(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)');
-    let frame=0,tx=0;
+    let frame=0;
     function draw(){
       frame=0;
       if(active!==null)return;
@@ -55,12 +55,18 @@ function Gallery(){
       const stage=el.querySelector('.stage') as HTMLElement|null;
       if(!stage)return;
       el.style.paddingBottom=on?`${Math.max(innerHeight*.9,480)}px`:'';
-      Array.from(row.querySelectorAll<HTMLElement>('.card')).forEach(card=>{
-        card.style.transform='';card.style.zIndex='';
+      slots.forEach(slot=>{
+        slot.classList.remove('featured');
+        slot.style.zIndex='';
+        const inner=slot.querySelector<HTMLElement>('.card');
+        if(inner)inner.style.transform='';
       });
-      if(!on){row.style.transform='';tx=0;return}
-      // Unscaled shell centers, with the current translation removed.
-      const centers=slots.map(slot=>{const r=slot.getBoundingClientRect();return r.left+r.width/2-tx});
+      stage.style.removeProperty('--spot');
+      if(!on){row.style.transform='';return}
+      // Unscaled slot geometry: subtract the rail's current translation and never measure transformed cards.
+      const transform=getComputedStyle(row).transform;
+      const currentTx=transform&&transform!=='none'?new DOMMatrixReadOnly(transform).e||0:0;
+      const centers=slots.map(slot=>{const r=slot.getBoundingClientRect();return r.left+r.width/2-currentTx});
       const box=stage.getBoundingClientRect();
       const stageCenter=box.left+box.width/2;
       // Only the actually scrollable range can advance the rail, so both endpoints align.
@@ -68,33 +74,50 @@ function Gallery(){
       const travel=Math.max(1,Math.min(el.offsetHeight-stage.offsetHeight,scrollable-el.offsetTop));
       // Hold at the first card until the gallery reaches its sticky position.
       const progress=Math.max(0,Math.min(1,(scrollY-el.offsetTop)/travel));
-      const first=centers[0],last=centers[centers.length-1];
-      const target=first+progress*(last-first);
+      const last=centers.length-1;
+      const t=progress*last;
+      const first=centers[0],lastCenter=centers[last];
+      const target=first+progress*(lastCenter-first);
       const nextTx=stageCenter-target;
       row.style.transform=`translateX(${nextTx}px)`;
-      tx=nextTx;
       let nearest=0,best=Infinity;
       centers.forEach((center,i)=>{
         const distance=Math.abs(center+nextTx-stageCenter);
         if(distance<best-0.01){best=distance;nearest=i}
       });
+      // Focus enlargement peaks at 1.12 when centered and tapers to the handoff size, where the next card takes over.
+      const closeness=Math.max(0,1-Math.abs(nearest-t)/0.5);
       slots.forEach((slot,i)=>{
-        const card=slot.querySelector<HTMLElement>('.card');
-        if(card){card.style.transform=i===nearest?'scale(1.12)':'scale(1)';card.style.zIndex=i===nearest?'1':'0'}
+        const offset=Math.max(-1,Math.min(1,i-t));
+        const depth=1-0.09*Math.abs(offset);
+        const focus=i===nearest?1+0.12*closeness:1;
+        const inner=slot.querySelector<HTMLElement>('.card');
+        if(inner)inner.style.transform=`translateY(${Math.abs(offset)*22}px) rotate(${offset*4}deg) scale(${(depth*focus).toFixed(4)})`;
+        slot.style.zIndex=i===nearest?'2':'1';
+        slot.classList.toggle('featured',i===nearest);
       });
+      stage.style.setProperty('--spot',closeness.toFixed(3));
     }
     const update=()=>{if(!frame)frame=requestAnimationFrame(draw)};
     draw();window.addEventListener('scroll',update);window.addEventListener('resize',update);media.addEventListener('change',update);
     return ()=>{cancelAnimationFrame(frame);window.removeEventListener('scroll',update);window.removeEventListener('resize',update);media.removeEventListener('change',update)};
   },[active]);
+  function bringIntoView(index:number){
+    const el=wrap.current;if(!el)return;
+    const stage=el.querySelector('.stage') as HTMLElement|null;if(!stage)return;
+    const media=matchMedia('(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)');
+    if(!media.matches)return;
+    const scrollable=document.documentElement.scrollHeight-innerHeight;
+    const travel=Math.max(1,Math.min(el.offsetHeight-stage.offsetHeight,scrollable-el.offsetTop));
+    const progress=index/Math.max(1,demos.length-1);
+    window.scrollTo(0,Math.max(0,Math.min(scrollable,el.offsetTop+travel*progress)));
+  }
   function close(){
     const opener=rail.current?.children[active!]?.querySelector<HTMLElement>('.card');
     setActive(null);requestAnimationFrame(()=>{opener?.focus({preventScroll:true});window.scrollTo({top:position.current,behavior:'instant'})});
   }
   return <section className="gallery" ref={wrap}><div className="stage"><h2>Prebuilt apps</h2><div className="rail" ref={rail}>{demos.map(([slug,title],i)=><div className="slot" key={slug} data-slug={slug}><button className="card" onClick={()=>{position.current=scrollY;setActive(i)}} onFocus={e=>{
-    if(e.currentTarget.matches(':focus-visible')&&active===null&&matchMedia('(min-width:1024px) and (min-height:640px) and (prefers-reduced-motion:no-preference)').matches){
-      window.scrollTo(0,(wrap.current?.offsetTop||0)+Math.max(0,(wrap.current?.offsetHeight||0)-innerHeight)*.5);
-    }
+    if(e.currentTarget.matches(':focus-visible')&&active===null)bringIntoView(i);
   }}><img src={`/assets/${slug}.webp`} alt=""/><span>{title}<b>Preview <ArrowUpRight size={17}/></b></span></button></div>)}</div></div>
     {active!==null&&<Showcase index={active} close={close}/>}
   </section>;

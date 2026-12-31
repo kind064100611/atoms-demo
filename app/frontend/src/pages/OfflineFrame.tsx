@@ -73,6 +73,9 @@ export default function OfflineFrame({project,onReady,onTrace,lease}:{project:Pr
   const [ready,setReady]=useState(false);
   const port=useRef<MessagePort>();
   const frame=useRef<HTMLIFrameElement>(null);
+  // The message handler is created once when the frame loads; always read the current lease.
+  const leaseRef=useRef(lease);
+  leaseRef.current=lease;
   useEffect(()=>{
     const timer=window.setTimeout(()=>{if(!frame.current?.dataset.ready)setError('浏览器未能启动隔离运行器，已停止预览。')},15000);
     return ()=>{window.clearTimeout(timer);port.current?.close()};
@@ -100,8 +103,8 @@ export default function OfflineFrame({project,onReady,onTrace,lease}:{project:Pr
         if(!sandbox||!/^[a-z][a-z0-9_]{0,47}$/.test(name)||JSON.stringify(input).length>24000){port1.postMessage({error:'Invalid action request'});return}
         action='Call '+name;
         try{
-          if(!lease){port1.postMessage({error:'The app runtime is not open. Reopen the workspace.'});return}
-          const result=await callAction(project.id,name,input,project.revision,lease);
+          if(!leaseRef.current){port1.postMessage({error:'The app runtime is not open. Retry the preview.'});return}
+          const result=await callAction(project.id,name,input,project.revision,leaseRef.current);
           port1.postMessage({result});
           report(result.status>=400?'validation':'saved');
         }catch(e){report('unavailable');port1.postMessage({error:e instanceof Error?e.message:'Action unavailable'})}

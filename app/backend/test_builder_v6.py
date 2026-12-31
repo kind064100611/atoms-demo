@@ -475,11 +475,24 @@ async def run(folder):
         try:
             legacy = await call(client, 'POST', '/api/v1/builder', {'text': 'Legacy default'})
             assert legacy['execution'] == 'isolated-vm', legacy
-            # Existing sandbox projects are not downgraded and still work.
-            assert (await call(client, 'GET', f"/api/v1/builder/{a['id']}"))['execution'] == 'app-sandbox'
-            assert (await act(client, a['id'], sess_a, lease_a, 'list_tasks', {}, before_rev))['status'] == 200
+            # Existing sandbox projects are not downgraded; source/history/export stay readable.
+            state = await call(client, 'GET', f"/api/v1/builder/{a['id']}")
+            assert state['execution'] == 'app-sandbox' and state['history']
+            exported = await call(client, 'POST', f"/api/v1/builder/{a['id']}/export", {'key': state['history'][-1]['key']})
+            assert exported['files']['server.js'] and exported['executable'] is True
+            # One runtime-execution gate blocks actions, probes and opens.
+            blocked = await client.post(f"/api/v1/builder/{a['id']}/actions",
+                                        json=action_body(sess_a, lease_a, before_rev, 'list_tasks'))
+            assert blocked.status_code == 409 and 'disabled' in blocked.text.lower(), blocked.text
+            await open_lease(client, a['id'], sess_a, before_rev, expected=409)
+            plan = await call(client, 'POST', f"/api/v1/builder/{a['id']}/plan", {'text': 'build', 'revision': before_rev})
+            gen = await client.post(f"/api/v1/builder/{a['id']}/generate", json={'job': plan['job'], 'revision': before_rev, 'session': sess_a})
+            assert gen.status_code == 409, gen.text
         finally:
             os.environ['BUILDER_SANDBOX_ROLLOUT'] = 'true'
+        # Cleaning up a lease opened before the gate closed is still allowed.
+        assert await close_lease(client, a['id'], sess_a, lease_a['generation']) == {'closed': True}
+        assert tele()['live_stores'] == 0
         os.environ['ENVIRONMENT'] = 'second-env'
         try:
             await call(client, 'GET', f"/api/v1/builder/{a['id']}", expected=404)

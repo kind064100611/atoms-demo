@@ -41,9 +41,21 @@ export function workspaceSession():string{
   return value;
 }
 export interface Lease{generation:number;revision:number}
-async function runtimeCall<T>(path:string,data:Record<string,unknown>):Promise<T>{
-  const response=await client.apiCall.invoke({url:`/api/v1/builder${path}`,method:'POST',data,options:{timeout:15000}});
-  return response.data as T;
+export interface RuntimeLeaseState{status:'opening'|'active'|'busy'|'expired';generation?:number;revision:number;message?:string}
+export class RuntimeError extends Error{
+  status?:number;
+  constructor(message:string,status?:number){super(message);this.name='RuntimeError';this.status=status}
+}
+async function runtimeCall<T>(path:string,data:Record<string,unknown>,timeout=15000):Promise<T>{
+  try{
+    const response=await client.apiCall.invoke({url:`/api/v1/builder${path}`,method:'POST',data,options:{timeout}});
+    return response.data as T;
+  }catch(error){
+    const e=error as {data?:{detail?:unknown};response?:{data?:{detail?:unknown};status?:number};message?:string;status?:number};
+    const detail=e?.response?.data?.detail ?? e?.data?.detail ?? e?.message ?? 'The app runtime is unavailable.';
+    const status=e?.response?.status ?? e?.status;
+    throw new RuntimeError(typeof detail==='string'?detail:'The app runtime is unavailable.',status);
+  }
 }
 export function openRuntime(id:string,revision:number):Promise<Lease>{
   return runtimeCall<Lease>(`/${id}/runtime/open`,{session:workspaceSession(),revision});
@@ -52,18 +64,15 @@ export function renewRuntime(id:string,generation:number):Promise<{generation:nu
   return runtimeCall(`/${id}/runtime/renew`,{session:workspaceSession(),generation});
 }
 export function closeRuntime(id:string,generation:number):void{
-  const url=`/api/v1/builder/${id}/runtime/close`;
-  const body=JSON.stringify({session:workspaceSession(),generation});
-  void fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true}).catch(()=>undefined);
+  // Authenticated keepalive so navigation releases the Store before the idle timeout.
+  void runtimeCall(`/${id}/runtime/close`,{session:workspaceSession(),generation})
+    .catch(()=>undefined);
 }
 export async function callAction<T=unknown>(id:string,action:string,input:Record<string,unknown>,revision:number,generation:number):Promise<{status:number;body:T}>{
   try {
-    const response=await client.apiCall.invoke({url:`/api/v1/builder/${id}/actions`,method:'POST',data:{action,input,revision,generation,session:workspaceSession()},options:{timeout:30000}});
-    return response.data as {status:number;body:T};
+    return await runtimeCall<{status:number;body:T}>(`/${id}/actions`,{action,input,revision,generation,session:workspaceSession()},30000);
   } catch (error) {
-    const e=error as {data?:{detail?:unknown};response?:{data?:{detail?:unknown};status?:number};message?:string;status?:number};
-    const detail=e?.response?.data?.detail ?? e?.data?.detail ?? e?.message ?? 'Action unavailable';
-    throw new Error(typeof detail==='string'?detail:'Action unavailable');
+    throw error instanceof Error?error:new Error('Action unavailable');
   }
 }
 export async function api<T>(path:string,data?:Record<string,unknown>):Promise<T>{
